@@ -1,0 +1,40 @@
+using Godot;
+
+namespace VoxelGame;
+
+/// <summary>
+/// The output of a mesh job: plain arrays, no Godot resources. Workers build
+/// this; the main thread turns it into an <see cref="ArrayMesh"/> under the
+/// per-frame upload cap (PLAN.md section 4).
+///
+/// <see cref="Vector3"/> and <see cref="Color"/> are pure managed structs with no
+/// engine calls behind them, so filling these arrays off-thread is safe. Creating
+/// the ArrayMesh is not — see <see cref="ToArrayMesh"/>.
+/// </summary>
+public sealed class MeshData(Vector3[] vertices, Vector3[] normals, Color[] colors, int[] indices, int quadCount)
+{
+    public Vector3[] Vertices { get; } = vertices;
+    public Vector3[] Normals { get; } = normals;
+    public Color[] Colors { get; } = colors;
+    public int[] Indices { get; } = indices;
+
+    /// <summary>Quads before triangulation — the number worth comparing between meshers.</summary>
+    public int QuadCount { get; } = quadCount;
+
+    public int TriangleCount => Indices.Length / 3;
+
+    /// <summary><b>Main thread only.</b> Uploads the geometry to the renderer.</summary>
+    public ArrayMesh ToArrayMesh()
+    {
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = Vertices;
+        arrays[(int)Mesh.ArrayType.Normal] = Normals;
+        arrays[(int)Mesh.ArrayType.Color] = Colors;
+        arrays[(int)Mesh.ArrayType.Index] = Indices;
+
+        var mesh = new ArrayMesh();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        return mesh;
+    }
+}

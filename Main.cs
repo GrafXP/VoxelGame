@@ -6,16 +6,17 @@ using Godot;
 namespace VoxelGame;
 
 /// <summary>
-/// Phase 1 scaffold: builds one hardcoded terrain-shaped chunk and renders it
-/// with the naive mesher. Everything here is temporary — phase 3 replaces the
-/// handmade heightmap with real noise and phase 4 replaces this method with the
+/// Scaffold: builds one hardcoded terrain-shaped chunk, snapshots it and renders
+/// the greedy mesh, reporting the naive mesher's quad count alongside as a
+/// baseline. Everything here is temporary — phase 3 replaces the handmade
+/// heightmap with real noise and phase 4 replaces this method with the
 /// ChunkManager.
 /// </summary>
 public partial class Main : Node3D
 {
     public override void _Ready()
     {
-        GD.Print("=== VoxelGame — phase 1 ===");
+        GD.Print("=== VoxelGame — phase 2 ===");
         GD.Print($"  Godot   : {Engine.GetVersionInfo()["string"]}");
         GD.Print($"  Runtime : {RuntimeInformation.FrameworkDescription}");
         GD.Print($"  Chunk   : {VoxelConstants.ChunkSize}^3 voxels @ "
@@ -23,21 +24,33 @@ public partial class Main : Node3D
 
         var key = new ChunkKey(0, 0, 0);
         Chunk chunk = BuildDemoChunk(key, out int solidVoxels);
+        GD.Print($"  Solid   : {solidVoxels} / {VoxelConstants.ChunkVoxelCount} voxels");
 
+        // Kept only as the phase 1 baseline to measure against. Nothing renders it.
         var timer = Stopwatch.StartNew();
-        ArrayMesh? mesh = NaiveMesher.Build(chunk, out int quads);
-        timer.Stop();
+        NaiveMesher.Build(chunk, out int naiveQuads);
+        double naiveMs = timer.Elapsed.TotalMilliseconds;
 
-        if (mesh is null)
+        timer.Restart();
+        PaddedSnapshot snapshot = PaddedSnapshot.Build(chunk);
+        double snapshotMs = timer.Elapsed.TotalMilliseconds;
+
+        timer.Restart();
+        MeshData? data = GreedyMesher.Build(snapshot);
+        double greedyMs = timer.Elapsed.TotalMilliseconds;
+
+        if (data is null)
         {
             GD.PushWarning("Demo chunk produced no surface — nothing to render.");
             return;
         }
 
-        GD.Print($"  Solid   : {solidVoxels} / {VoxelConstants.ChunkVoxelCount} voxels");
-        // The phase 2 baseline: greedy meshing has to beat this quad count by a
-        // wide margin on the exact same chunk.
-        GD.Print($"  Naive   : {quads} quads, {quads * 2} tris, {timer.Elapsed.TotalMilliseconds:F1} ms");
+        GD.Print($"  Naive   : {naiveQuads} quads, {naiveQuads * 2} tris, {naiveMs:F1} ms");
+        GD.Print($"  Greedy  : {data.QuadCount} quads, {data.TriangleCount} tris, "
+               + $"{greedyMs:F1} ms (snapshot {snapshotMs:F1} ms)");
+        GD.Print($"  Reduced : {100.0 * (1.0 - (double)data.QuadCount / naiveQuads):F1}% fewer quads");
+
+        ArrayMesh mesh = data.ToArrayMesh();
 
         var instance = new MeshInstance3D
         {

@@ -23,5 +23,6 @@
     <Compile Include="../Core/Coords.cs" Link="Core/Coords.cs" />
     <Compile Include="../Core/ChunkKey.cs" Link="Core/ChunkKey.cs" />
     <Compile Include="../Core/Chunk.cs" Link="Core/Chunk.cs" />
+    <Compile Include="../Meshing/PaddedSnapshot.cs" Link="Meshing/PaddedSnapshot.cs" />
   </ItemGroup>
 </Project>

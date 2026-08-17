@@ -61,6 +61,24 @@ Notes that cost time to rediscover:
 - `--quit-after N` counts **frames**, not seconds.
 - Args for the game itself go after a bare `--`; read them with `OS.GetCmdlineUserArgs()`.
 
+### Verifying a subtle visual effect
+
+Eyeballing a screenshot is unreliable for anything low-contrast — AO in phase 2
+looked absent in three separate renders and was correct the whole time. When an
+effect is hard to see, **render the scene twice with the effect on and off and
+diff the images**, rather than staring harder:
+
+```powershell
+Add-Type -AssemblyName System.Drawing
+$a=[System.Drawing.Bitmap]::FromFile("with.png"); $b=[System.Drawing.Bitmap]::FromFile("without.png")
+# per-pixel |dR|+|dG|+|dB|, amplified into an output bitmap
+```
+
+The diff image shows exactly *where* the effect acts, which is usually the real
+question. It is also worth building a synthetic scene whose correct answer is
+obvious (a flat floor with one wall on it, for AO) instead of judging against
+natural terrain, where anything can look plausible.
+
 ## Engine gotchas
 
 These are verified against 4.7.1 specifically, not recalled from documentation.
@@ -92,7 +110,10 @@ Core/
   ChunkKey.cs          (X, Y, Z, Lod)  (engine-free)
   Chunk.cs             nullable array + uniform value  (engine-free)
 Meshing/
-  NaiveMesher.cs       phase 1 throwaway; phase 2 replaces it with GreedyMesher
+  PaddedSnapshot.cs    34³ copy + 26-neighbor border  (engine-free)
+  GreedyMesher.cs      3 axis sweeps, AO in the merge key, unit-cube output
+  MeshData.cs          plain arrays from the worker; ToArrayMesh() is main-thread
+  NaiveMesher.cs       phase 1 mesher, kept only as the quad-count baseline
 Player/DebugFlyCamera.cs
 Tools/Screenshot.cs    `-- --shot <path>` debug capture
 Tests/                 xunit; NOT in the .sln and excluded from the game csproj
@@ -123,6 +144,13 @@ Main.cs                phase 1 scaffold — builds and renders one chunk
   MSBuild integration; scene loads, `_Ready` fires, free-fly camera works.
 - **Phase 1 — Voxel data model and first cube: done.** 39 unit tests green.
   One 8 m chunk renders with correct outward normals and material layering.
-  **Naive mesher baseline: 4996 quads / 9992 tris for the demo chunk** — this is
-  the number phase 2's greedy mesher must beat by a wide margin on the same chunk.
-- Next: phase 2 — greedy meshing with ambient occlusion, plus the padded 34³ snapshot.
+  **Naive mesher baseline: 4996 quads / 9992 tris for the demo chunk.**
+- **Phase 2 — Greedy meshing with AO: done.** 54 unit tests green.
+  Same chunk: **1437 quads / 2874 tris, 71.2% fewer than naive**, and faster
+  (~7 ms vs ~20 ms). A flat floor with one wall on it meshes to 34 quads.
+  AO verified by A/B diff, not by eye — it darkens a one-voxel band at the wall
+  foot and leaves the rest of the floor untouched, which is what proves the merge
+  key is not smearing shading across merged quads.
+  AO reads *softly* under the current bright procedural-sky ambient; if it ever
+  needs more punch, lower the ambient before touching `AoShade`.
+- Next: phase 3 — terrain generator (pure C# fBm, `HeightCache` with min/max).
