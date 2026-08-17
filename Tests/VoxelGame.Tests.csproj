@@ -27,5 +27,6 @@
     <Compile Include="../Gen/Noise.cs" Link="Gen/Noise.cs" />
     <Compile Include="../Gen/HeightCache.cs" Link="Gen/HeightCache.cs" />
     <Compile Include="../Gen/TerrainGenerator.cs" Link="Gen/TerrainGenerator.cs" />
+    <Compile Include="../World/ChunkJob.cs" Link="World/ChunkJob.cs" />
   </ItemGroup>
 </Project>

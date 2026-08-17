@@ -47,7 +47,14 @@ dotnet test Tests/VoxelGame.Tests.csproj       # unit suite (engine-free, ~1 s)
 & $godot --path $proj -e                                    # open the editor
 
 # Render a frame to a PNG and quit — the only way to check visuals without a human.
+# From phase 4 it waits for streaming to go quiet before shooting; a fixed frame
+# count photographs an empty sky, because the world is built by worker threads.
 & $godot --path $proj --resolution 1280x720 -- --shot C:\path\to\out.png
+
+# Fly in a straight line for N seconds and print frame-time percentiles, stall
+# count and memory drift. This is how "no stalls" gets checked — a 200 ms hitch
+# every few seconds is glaring in motion and invisible in an average frame rate.
+& $godot --path $proj --resolution 1280x720 -- --fly 60
 ```
 
 Notes that cost time to rediscover:
@@ -119,11 +126,15 @@ Gen/
   Noise.cs             Perlin + fBm + Nyquist octave clamp  (engine-free)
   HeightCache.cs       per-column heightmap + min/max + ChunkFill  (engine-free)
   TerrainGenerator.cs  GetHeight(wx,wz,lod), BuildColumn, Generate  (engine-free)
+World/
+  ChunkJob.cs          job kinds + blocking priority JobQueue  (engine-free)
+  ChunkManager.cs      streaming, worker pool, eviction, frame budget
 Player/DebugFlyCamera.cs
-Tools/Screenshot.cs    `-- --shot <path>` debug capture
+Tools/Screenshot.cs    `-- --shot <path>`; waits for the world to settle first
+Tools/Flythrough.cs    `-- --fly <seconds>`; frame-time and memory measurement
 Tests/                 xunit; NOT in the .sln and excluded from the game csproj
 Scenes/Main.tscn
-Main.cs                phase 3 scaffold — generates and renders a 5×5 chunk grid
+Main.cs                bootstrap — stands up ChunkManager, places the camera
 ```
 
 ## Conventions
@@ -175,5 +186,22 @@ Main.cs                phase 3 scaffold — generates and renders a 5×5 chunk g
   (2, against a `SoilDepthVoxels` margin of 4). That last one is load-bearing:
   skipping uniform-stone chunks is only sound while it stays under the margin, and
   `TerrainGeneratorTests` asserts it.
-- Next: phase 4 — streaming and threading (`ChunkManager`, worker pool,
-  `MeshUploadsPerFrame` budget).
+- **Phase 4 — Streaming and threading: done.** 99 unit tests green. 10 worker
+  threads, load radius 8 chunks as a **disc** (a square's corners sit 1.41x the
+  view distance out, a third more columns for terrain you cannot see), jobs
+  cancelled past radius 9, data evicted past radius 10.
+  **3 minutes / 4320 m of straight-line flight: p50 = p95 = p99 = 6.9 ms, max
+  7.1 ms, 0 frames over 33 ms across 25,489 frames.** Memory flat — managed
+  −0.2 MB/min, resident +0.7 MB/min (the +4.7 MB/min seen at 60 s is warm-up
+  retention plateauing, not a leak). Loaded set stable at 292 columns / 4,111
+  chunks / 317 mesh nodes, and **uploads − evictions == mesh nodes exactly**,
+  which is the check that catches a node leak.
+  The upload cap is *not* currently the binding constraint: flight uses ~17% of
+  it, and removing it entirely costs only ~11 ms on the worst warmup frame. The
+  pipeline is generation-bound at radius 8. Expect that to change with LOD.
+  Known cosmetic issue, not phase 4: `VoxelPalette` Sand has a max channel of
+  0.84 against 0.56 for everything else, so beaches clip to near-white once sun
+  and ambient are added. Sand is 17.8% of the surface — measured, so the material
+  rule is right and only the color is too hot.
+- Next: phase 5 — the player (`CharacterBody3D`, collision on near chunks only,
+  spawn only once the chunks underneath have loaded).

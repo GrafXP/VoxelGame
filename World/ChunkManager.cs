@@ -1,0 +1,508 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Threading;
+using Godot;
+
+namespace VoxelGame;
+
+/// <summary>
+/// Streams chunks around the camera: tracks the player's chunk position, keeps
+/// the columns within <see cref="VoxelConstants.ViewDistanceChunks"/> loaded,
+/// evicts what falls out of range, and runs the generate/mesh pipeline on a pool
+/// of worker threads (PLAN.md phase 4).
+///
+/// <b>The thread contract, which everything here depends on:</b>
+/// <list type="bullet">
+/// <item>Worker threads touch no Godot API. They produce <see cref="MeshData"/> —
+/// plain arrays — and nothing else. <see cref="Vector3"/> and <see cref="Color"/>
+/// are pure managed structs, so filling those arrays off-thread is safe.</item>
+/// <item>Every node and resource call happens on the main thread, inside
+/// <see cref="_Process"/>, and is capped at
+/// <see cref="VoxelConstants.MeshUploadsPerFrame"/> uploads per frame. Meshing
+/// being fast does not save you: draining a 400-chunk result queue in one frame
+/// is a half-second freeze.</item>
+/// <item>Chunk generation is a <i>pure function</i> of (seed, key), which is what
+/// makes the whole design lock-free. Any thread may generate any chunk at any
+/// time and get a bit-identical answer, so the shared maps need
+/// <see cref="ConcurrentDictionary{TKey, TValue}.GetOrAdd(TKey, Func{TKey, TValue})"/>
+/// and no coordination beyond it — a duplicated generation wastes a millisecond
+/// and is otherwise invisible. Phase 6 breaks this the moment edits land, and
+/// will need real ownership rules.</item>
+/// </list>
+/// </summary>
+public partial class ChunkManager : Node3D
+{
+    /// <summary>Columns are meshed out to here — the view distance proper.</summary>
+    private static readonly int LoadRadius = VoxelConstants.ViewDistanceChunks;
+
+    /// <summary>
+    /// A queued job is abandoned past this. One chunk of hysteresis beyond the
+    /// load radius keeps a player pacing back and forth across a boundary from
+    /// cancelling and re-queueing the same work forever.
+    /// </summary>
+    private static readonly int CancelRadius = LoadRadius + 1;
+
+    /// <summary>
+    /// Chunk data, columns and nodes are freed past this. Wider than
+    /// <see cref="CancelRadius"/> because meshing a chunk at the rim reads
+    /// neighbors one chunk further out, and evicting those mid-job would make the
+    /// rim mesh against air and grow walls.
+    /// </summary>
+    private static readonly int EvictRadius = LoadRadius + 2;
+
+    private readonly TerrainGenerator _generator = new();
+    private readonly JobQueue _jobs = new();
+    private readonly MeshResultQueue _results = new();
+
+    private readonly ConcurrentDictionary<long, HeightCache> _columns = new();
+    private readonly ConcurrentDictionary<ChunkKey, Chunk> _chunks = new();
+    private readonly ConcurrentQueue<Exception> _workerErrors = new();
+
+    /// <summary>Main thread only.</summary>
+    private readonly Dictionary<ChunkKey, MeshInstance3D> _meshNodes = [];
+
+    /// <summary>Main thread only — columns already queued, so they are not queued twice.</summary>
+    private readonly HashSet<long> _requestedColumns = [];
+
+    /// <summary>Reused across evictions so a sweep allocates nothing.</summary>
+    private readonly List<ChunkKey> _evictionScratch = [];
+    private readonly List<long> _columnScratch = [];
+
+    private readonly List<Thread> _workers = [];
+
+    /// <summary>
+    /// The player's chunk X and Z packed into one long, so a worker reads a
+    /// coherent pair without a lock. Workers use it to decide whether a job is
+    /// still worth doing.
+    /// </summary>
+    private long _focusXZ = long.MinValue;
+
+    /// <summary>
+    /// The player's chunk Y, read only to bias job priority. A worker that reads
+    /// this torn against <see cref="_focusXZ"/> gets a slightly wrong sort order
+    /// for one job, which is why it does not need to be packed with them.
+    /// </summary>
+    private int _focusY;
+
+    private readonly Func<ChunkKey, Chunk?> _neighborLookup;
+    private StandardMaterial3D _material = null!;
+    private bool _focusValid;
+
+    /// <summary>
+    /// Stand-ins for the chunks outside the world's vertical range. Below the
+    /// floor reads as solid so the bottom of the world does not grow a face; above
+    /// the ceiling reads as air. Never mutated, so sharing them across threads is
+    /// safe.
+    /// </summary>
+    private static readonly Chunk BelowWorld = new(new ChunkKey(0, -1, 0), VoxelType.Stone);
+    private static readonly Chunk AboveWorld = new(new ChunkKey(0, VoxelConstants.WorldHeightChunks, 0));
+
+    public ChunkManager() => _neighborLookup = LookupNeighbor;
+
+    // ---- Diagnostics, all read on the main thread ----
+
+    public int LoadedColumns => _columns.Count;
+    public int LoadedChunks => _chunks.Count;
+    public int MeshNodes => _meshNodes.Count;
+    public int PendingJobs => _jobs.Count;
+    public int PendingResults => _results.Count;
+    public long TotalUploads { get; private set; }
+    public long TotalEvictions { get; private set; }
+
+    public override void _Ready()
+    {
+        _material = new StandardMaterial3D
+        {
+            VertexColorUseAsAlbedo = true,
+            Roughness = 1.0f,
+            Metallic = 0.0f,
+        };
+
+        for (int i = 0; i < VoxelConstants.WorkerThreads; i++)
+        {
+            var thread = new Thread(RunWorker)
+            {
+                Name = $"ChunkWorker{i}",
+                IsBackground = true,
+                // Meshing is throughput work that must never compete with the
+                // frame. Below normal keeps the main thread responsive on a
+                // machine where the pool is nearly as wide as the CPU.
+                Priority = ThreadPriority.BelowNormal,
+            };
+            thread.Start();
+            _workers.Add(thread);
+        }
+
+        GD.Print($"  Workers : {VoxelConstants.WorkerThreads} threads, "
+               + $"load radius {LoadRadius} chunks ({LoadRadius * VoxelConstants.ChunkWorldSize} m), "
+               + $"evict at {EvictRadius}");
+    }
+
+    public override void _Process(double delta)
+    {
+        Camera3D? camera = GetViewport().GetCamera3D();
+        if (camera is null) return;
+
+        Vector3 position = camera.GlobalPosition;
+        int chunkX = Coords.WorldToChunkAxis(Coords.WorldPosToVoxelAxis(position.X));
+        int chunkY = Coords.WorldToChunkAxis(Coords.WorldPosToVoxelAxis(position.Y));
+        int chunkZ = Coords.WorldToChunkAxis(Coords.WorldPosToVoxelAxis(position.Z));
+
+        Volatile.Write(ref _focusY, chunkY);
+        long packed = Pack(chunkX, chunkZ);
+
+        // Only diff the desired set when the player actually changes chunk. At
+        // 60 fps this fires a handful of times a second even at sprint speed.
+        if (Interlocked.Exchange(ref _focusXZ, packed) != packed || !_focusValid)
+        {
+            _focusValid = true;
+            RequestColumns(chunkX, chunkZ);
+            Evict(chunkX, chunkZ);
+        }
+
+        DrainResults(chunkX, chunkZ);
+        ReportWorkerErrors();
+    }
+
+    public override void _ExitTree()
+    {
+        _jobs.Close();
+        foreach (Thread worker in _workers)
+        {
+            // Background threads would not block exit anyway; joining briefly just
+            // keeps a worker from touching a half-torn-down manager.
+            worker.Join(TimeSpan.FromSeconds(1));
+        }
+        _workers.Clear();
+    }
+
+    /// <summary>
+    /// Surface height in meters at a world position. Used to place the camera and,
+    /// in phase 5, to drop the player onto the ground.
+    /// </summary>
+    public float SurfaceHeightMeters(float x, float z) =>
+        _generator.SurfaceY(Coords.WorldPosToVoxelAxis(x), Coords.WorldPosToVoxelAxis(z), 0)
+        * VoxelConstants.VoxelSize;
+
+    // ---- Main thread: the desired set ----
+
+    /// <summary>
+    /// Queues a column job for everything inside the load radius that has not been
+    /// asked for yet.
+    ///
+    /// The set is a disc, not a square. PLAN.md 6.7 says to load by radius, and a
+    /// square's corners sit 1.41x the view distance away — 90 m of terrain
+    /// generated to fill a 64 m view, for a third more columns than a disc.
+    /// </summary>
+    private void RequestColumns(int chunkX, int chunkZ)
+    {
+        int radiusSquared = LoadRadius * LoadRadius;
+
+        for (int dz = -LoadRadius; dz <= LoadRadius; dz++)
+        for (int dx = -LoadRadius; dx <= LoadRadius; dx++)
+        {
+            int distanceSquared = dx * dx + dz * dz;
+            if (distanceSquared > radiusSquared) continue;
+
+            int cx = chunkX + dx;
+            int cz = chunkZ + dz;
+            if (!_requestedColumns.Add(Pack(cx, cz))) continue;
+
+            _jobs.Push(ChunkJob.ForColumn(cx, cz), distanceSquared);
+        }
+    }
+
+    /// <summary>
+    /// Frees the mesh, the node and the chunk data for everything out of range
+    /// (PLAN.md phase 4). Without this the maps grow for as long as the player
+    /// keeps walking, which is exactly what the "flat memory" bar is checking.
+    /// </summary>
+    private void Evict(int chunkX, int chunkZ)
+    {
+        int limit = EvictRadius * EvictRadius;
+
+        _evictionScratch.Clear();
+        foreach ((ChunkKey key, MeshInstance3D node) in _meshNodes)
+        {
+            if (HorizontalDistanceSquared(key.X, key.Z, chunkX, chunkZ) <= limit) continue;
+            node.QueueFree();
+            _evictionScratch.Add(key);
+        }
+        foreach (ChunkKey key in _evictionScratch) _meshNodes.Remove(key);
+        TotalEvictions += _evictionScratch.Count;
+
+        _evictionScratch.Clear();
+        foreach (ChunkKey key in _chunks.Keys)
+        {
+            if (HorizontalDistanceSquared(key.X, key.Z, chunkX, chunkZ) > limit)
+            {
+                _evictionScratch.Add(key);
+            }
+        }
+        foreach (ChunkKey key in _evictionScratch) _chunks.TryRemove(key, out _);
+
+        _columnScratch.Clear();
+        foreach (long packed in _columns.Keys)
+        {
+            if (HorizontalDistanceSquared(UnpackX(packed), UnpackZ(packed), chunkX, chunkZ) > limit)
+            {
+                _columnScratch.Add(packed);
+            }
+        }
+        foreach (long packed in _columnScratch) _columns.TryRemove(packed, out _);
+
+        // Dropping the request record last lets an evicted column be asked for
+        // again if the player turns around.
+        _requestedColumns.RemoveWhere(packed =>
+            HorizontalDistanceSquared(UnpackX(packed), UnpackZ(packed), chunkX, chunkZ) > limit);
+    }
+
+    // ---- Main thread: uploads ----
+
+    /// <summary>
+    /// Turns finished mesh data into <see cref="ArrayMesh"/> resources and attaches
+    /// them, nearest first, up to the per-frame cap.
+    ///
+    /// PLAN.md calls this the most important line in the codebase, and the cap is
+    /// the anti-stutter dial: results that do not fit simply wait for the next
+    /// frame. Stale results are dropped without being uploaded and do not spend
+    /// any of the budget — they cost nothing, so making the player wait for them
+    /// would be backwards.
+    /// </summary>
+    private void DrainResults(int chunkX, int chunkZ)
+    {
+        int uploaded = 0;
+        int limit = EvictRadius * EvictRadius;
+
+        while (uploaded < VoxelConstants.MeshUploadsPerFrame && _results.TryTake(out MeshResult result))
+        {
+            if (HorizontalDistanceSquared(result.Key.X, result.Key.Z, chunkX, chunkZ) > limit) continue;
+
+            Upload(result);
+            uploaded++;
+        }
+    }
+
+    private void Upload(MeshResult result)
+    {
+        // A column can be evicted and re-requested while an old mesh job is still
+        // in flight, so a node may already be here. The newer data wins.
+        if (_meshNodes.Remove(result.Key, out MeshInstance3D? previous))
+        {
+            previous.QueueFree();
+        }
+
+        (float ox, float oy, float oz) = result.Key.OriginMeters;
+        var node = new MeshInstance3D
+        {
+            Name = $"C{result.Key.X}_{result.Key.Y}_{result.Key.Z}",
+            Mesh = result.Data.ToArrayMesh(),
+            MaterialOverride = _material,
+
+            // The mesher emits unit-cube coordinates; world scale lands here and
+            // nowhere else, so this same line serves every LOD level later.
+            Transform = new Transform3D(
+                Basis.Identity.Scaled(Vector3.One * result.Key.VoxelScale),
+                new Vector3(ox, oy, oz)),
+        };
+
+        AddChild(node);
+        _meshNodes[result.Key] = node;
+        TotalUploads++;
+    }
+
+    private void ReportWorkerErrors()
+    {
+        // A worker that throws would otherwise die silently and take a slice of
+        // the pool with it, leaving terrain that just stops appearing.
+        while (_workerErrors.TryDequeue(out Exception? error))
+        {
+            GD.PushError($"Chunk worker failed: {error}");
+        }
+    }
+
+    // ---- Worker threads ----
+
+    private void RunWorker()
+    {
+        while (_jobs.TryTake(out ChunkJob job))
+        {
+            try
+            {
+                // The player may have walked away between queueing and now. This
+                // is the cancellation the plan asks for: a sprinting player
+                // generates a lot of instantly-stale work, and the cheapest way to
+                // handle it is to notice before doing any of it.
+                if (!IsWanted(job.Key)) continue;
+
+                if (job.Kind == ChunkJobKind.Column)
+                {
+                    ProcessColumn(job.Key);
+                }
+                else
+                {
+                    ProcessMesh(job.Key);
+                }
+            }
+            catch (Exception error)
+            {
+                _workerErrors.Enqueue(error);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Generates a whole column and queues mesh jobs only for the chunks that
+    /// have a surface in them.
+    ///
+    /// This is where the phase 3 height cache pays off: of the 16 chunks stacked
+    /// in a column, typically 2 or 3 are mixed and the rest are uniform air or
+    /// stone. Uniform chunks short-circuit completely — no mesh job, no snapshot,
+    /// no node, no entry in the render set.
+    /// </summary>
+    private void ProcessColumn(ChunkKey key)
+    {
+        HeightCache column = GetColumn(key.X, key.Z);
+
+        for (int cy = 0; cy < VoxelConstants.WorldHeightChunks; cy++)
+        {
+            var chunkKey = new ChunkKey(key.X, cy, key.Z);
+            if (GetChunk(chunkKey, column).IsUniform) continue;
+
+            _jobs.Push(ChunkJob.ForMesh(chunkKey), MeshPriority(chunkKey));
+        }
+    }
+
+    private void ProcessMesh(ChunkKey key)
+    {
+        Chunk chunk = GetChunk(key);
+        if (chunk.IsUniform) return;
+
+        // Reads the real neighbors, so faces on a shared border are suppressed on
+        // both sides. Once built, meshing touches nothing else — no locks, no
+        // neighbor lookups, nothing that can change underfoot.
+        PaddedSnapshot snapshot = PaddedSnapshot.Build(chunk, _neighborLookup);
+        MeshData? data = GreedyMesher.Build(snapshot);
+
+        // Null means a chunk with voxels but no visible surface — fully enclosed
+        // by solid neighbors. Nothing to upload and nothing to record.
+        if (data is null) return;
+
+        _results.Push(new MeshResult(key, data), MeshPriority(key));
+    }
+
+    /// <summary>
+    /// Neighbor access for the snapshot. Generates on demand: a chunk at the rim
+    /// of the loaded set needs neighbors one step further out that no column job
+    /// has asked for, and because generation is pure it is always safe to just
+    /// make one.
+    /// </summary>
+    private Chunk? LookupNeighbor(ChunkKey key)
+    {
+        if (key.Y < 0) return BelowWorld;
+        if (key.Y >= VoxelConstants.WorldHeightChunks) return AboveWorld;
+        return GetChunk(key);
+    }
+
+    private HeightCache GetColumn(int chunkX, int chunkZ) => _columns.GetOrAdd(
+        Pack(chunkX, chunkZ),
+        static (_, state) => state.Generator.BuildColumn(state.X, state.Z),
+        (Generator: _generator, X: chunkX, Z: chunkZ));
+
+    private Chunk GetChunk(ChunkKey key) => _chunks.GetOrAdd(
+        key,
+        static (k, self) => self._generator.Generate(k, self.GetColumn(k.X, k.Z)),
+        this);
+
+    private Chunk GetChunk(ChunkKey key, HeightCache column) => _chunks.GetOrAdd(
+        key,
+        static (k, state) => state.Generator.Generate(k, state.Column),
+        (Generator: _generator, Column: column));
+
+    /// <summary>
+    /// Whether a job is still worth doing. Read off the packed focus so a worker
+    /// never blocks on the main thread.
+    /// </summary>
+    private bool IsWanted(ChunkKey key)
+    {
+        long packed = Interlocked.Read(ref _focusXZ);
+        if (packed == long.MinValue) return true;
+
+        return HorizontalDistanceSquared(key.X, key.Z, UnpackX(packed), UnpackZ(packed))
+            <= CancelRadius * CancelRadius;
+    }
+
+    /// <summary>
+    /// Sort key for mesh work: horizontal distance first, then how far the chunk
+    /// is from the player's own altitude. Without the vertical term a column's
+    /// bedrock can be built before the surface the player is looking at.
+    /// </summary>
+    private long MeshPriority(ChunkKey key)
+    {
+        long packed = Interlocked.Read(ref _focusXZ);
+        int px = packed == long.MinValue ? key.X : UnpackX(packed);
+        int pz = packed == long.MinValue ? key.Z : UnpackZ(packed);
+
+        long horizontal = HorizontalDistanceSquared(key.X, key.Z, px, pz);
+        return horizontal * VoxelConstants.WorldHeightChunks
+             + Math.Abs(key.Y - Volatile.Read(ref _focusY));
+    }
+
+    // ---- Packing ----
+
+    private static long HorizontalDistanceSquared(int ax, int az, int bx, int bz)
+    {
+        long dx = ax - bx;
+        long dz = az - bz;
+        return dx * dx + dz * dz;
+    }
+
+    private static long Pack(int x, int z) => ((long)x << 32) | (uint)z;
+
+    private static int UnpackX(long packed) => (int)(packed >> 32);
+
+    private static int UnpackZ(long packed) => (int)packed;
+}
+
+/// <summary>A finished mesh waiting for its trip through the main thread.</summary>
+public readonly record struct MeshResult(ChunkKey Key, MeshData Data);
+
+/// <summary>
+/// Finished meshes, ordered so the main thread uploads the nearest ones first.
+///
+/// Priority is stamped when the job finishes rather than re-evaluated per frame:
+/// at <see cref="VoxelConstants.MeshUploadsPerFrame"/> uploads a frame the queue
+/// drains fast enough that the player cannot move far while an entry waits, and
+/// re-sorting every frame would cost more than the ordering error it removes.
+/// </summary>
+public sealed class MeshResultQueue
+{
+    private readonly PriorityQueue<MeshResult, long> _queue = new();
+    private readonly object _gate = new();
+
+    public int Count
+    {
+        get { lock (_gate) return _queue.Count; }
+    }
+
+    public void Push(MeshResult result, long priority)
+    {
+        lock (_gate) _queue.Enqueue(result, priority);
+    }
+
+    public bool TryTake(out MeshResult result)
+    {
+        lock (_gate)
+        {
+            if (_queue.Count == 0)
+            {
+                result = default;
+                return false;
+            }
+
+            result = _queue.Dequeue();
+            return true;
+        }
+    }
+}

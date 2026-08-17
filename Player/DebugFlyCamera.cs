@@ -28,8 +28,9 @@ public partial class DebugFlyCamera : Camera3D
         _yaw = euler.Y;
         _pitch = euler.X;
 
-        // A screenshot run is unattended, so it must not seize the real cursor.
-        if (!Screenshot.Requested(out _))
+        // A screenshot or flythrough run is unattended, so it must not seize the
+        // real cursor — and the flythrough drives this camera itself.
+        if (!Screenshot.Requested(out _) && !Flythrough.Requested(out _))
         {
             SetMouseCaptured(true);
         }

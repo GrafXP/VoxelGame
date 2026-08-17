@@ -27,7 +27,15 @@ public static class VoxelConstants
     /// <summary>LOD0 load radius in chunks — 64 m.</summary>
     public const int ViewDistanceChunks = 8;
 
-    /// <summary>Hard cap on mesh uploads per frame. The anti-stutter dial (PLAN.md section 4).</summary>
+    /// <summary>
+    /// Hard cap on mesh uploads per frame. The anti-stutter dial (PLAN.md section 4).
+    ///
+    /// Measured at phase 4: a straight-line flight uses only ~17% of this, because
+    /// the pipeline is generation-bound rather than upload-bound at radius 8 with a
+    /// ten-thread pool. Removing the cap entirely costs ~11 ms on the worst warmup
+    /// frame and almost nothing in steady flight — so it is cheap insurance today
+    /// and will matter more when LOD (section 6) multiplies the chunk count.
+    /// </summary>
     public const int MeshUploadsPerFrame = 3;
 
     /// <summary>Leave at 1 until after phase 5, then raise to 4.</summary>
