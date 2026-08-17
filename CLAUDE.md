@@ -114,11 +114,16 @@ Meshing/
   GreedyMesher.cs      3 axis sweeps, AO in the merge key, unit-cube output
   MeshData.cs          plain arrays from the worker; ToArrayMesh() is main-thread
   NaiveMesher.cs       phase 1 mesher, kept only as the quad-count baseline
+                       (nothing calls it any more; the number is in Phase status)
+Gen/
+  Noise.cs             Perlin + fBm + Nyquist octave clamp  (engine-free)
+  HeightCache.cs       per-column heightmap + min/max + ChunkFill  (engine-free)
+  TerrainGenerator.cs  GetHeight(wx,wz,lod), BuildColumn, Generate  (engine-free)
 Player/DebugFlyCamera.cs
 Tools/Screenshot.cs    `-- --shot <path>` debug capture
 Tests/                 xunit; NOT in the .sln and excluded from the game csproj
 Scenes/Main.tscn
-Main.cs                phase 1 scaffold — builds and renders one chunk
+Main.cs                phase 3 scaffold — generates and renders a 5×5 chunk grid
 ```
 
 ## Conventions
@@ -151,6 +156,24 @@ Main.cs                phase 1 scaffold — builds and renders one chunk
   AO verified by A/B diff, not by eye — it darkens a one-voxel band at the wall
   foot and leaves the rest of the floor untouched, which is what proves the merge
   key is not smearing shading across merged quads.
-  AO reads *softly* under the current bright procedural-sky ambient; if it ever
-  needs more punch, lower the ambient before touching `AoShade`.
-- Next: phase 3 — terrain generator (pure C# fBm, `HeightCache` with min/max).
+- **Phase 3 — Terrain generator: done.** 91 unit tests green. A 5×5 column grid
+  (400 chunk slots, 128 m tall) generates in ~50 ms; **286 uniform air + 74
+  uniform stone + 40 meshed, so 10% of the volume does any work** and the
+  underground never allocates. 27,765 quads in ~210 ms, single-threaded.
+  Seamlessness verified by A/B, not by eye: meshing the grid with the neighbor
+  lookup vs. without suppresses **2,526 interior border quads (8.3%)**, which is
+  what proves the padded snapshots are reading real neighbors. Ground-level render
+  shows no cracks, walls or holes across any chunk border.
+  `ambient_light_energy` is now **0.35** in `Main.tscn` — at the default the sky
+  washed the palette out to pastel and the baked AO stopped reading entirely.
+  Lower this before touching `AoShade`.
+  Terrain shaping was swept numerically, not eyeballed. The metrics that matter
+  at 0.25 m: **mean terrace tread** (flat run along a row — the default gain of
+  0.5 gave 4.9 voxels, i.e. contour-step terrain), **spike fraction** (columns
+  above all four neighbors — stays ~0.00%, so what looks like single-voxel litter
+  in an oblique render is terrace risers, not noise), and **worst one-voxel step**
+  (2, against a `SoilDepthVoxels` margin of 4). That last one is load-bearing:
+  skipping uniform-stone chunks is only sound while it stays under the margin, and
+  `TerrainGeneratorTests` asserts it.
+- Next: phase 4 — streaming and threading (`ChunkManager`, worker pool,
+  `MeshUploadsPerFrame` budget).

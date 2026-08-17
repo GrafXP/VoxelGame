@@ -11,6 +11,11 @@ sky_material = SubResource("ProceduralSkyMaterial_1")
 [sub_resource type="Environment" id="Environment_1"]
 background_mode = 2
 sky = SubResource("Sky_1")
+; Sky ambient at full strength flattens everything: material colors wash out to
+; pastel and the mesher's baked AO stops reading at all. 0.35 is what makes the
+; creases visible without needing a darker AO curve (see CLAUDE.md phase 2).
+ambient_light_source = 3
+ambient_light_energy = 0.35
 tonemap_mode = 2
 fog_enabled = true
 fog_light_color = Color(0.65, 0.72, 0.82, 1)
@@ -28,7 +33,8 @@ shadow_enabled = true
 
 [node name="DebugFlyCamera" type="Camera3D" parent="."]
 ; Basis is serialized ROW-major: (Xx, Yx, Zx, Xy, Yy, Zy, Xz, Yz, Zz, Ox, Oy, Oz).
-; Yaw 45 deg, pitch -30 deg, looking down at the chunk that spans 0..8 m.
+; Yaw 45 deg, pitch -30 deg, looking back at the origin. Main._Ready moves the
+; origin onto the terrain — the height depends on the seed, so it cannot live here.
 transform = Transform3D(0.7071068, -0.3535534, 0.6123724, 0, 0.8660254, 0.5, -0.7071068, -0.3535534, 0.6123724, 11, 8.5, 11)
 far = 512.0
 script = ExtResource("2_camera")

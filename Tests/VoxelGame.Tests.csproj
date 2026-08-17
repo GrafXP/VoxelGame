@@ -24,5 +24,8 @@
     <Compile Include="../Core/ChunkKey.cs" Link="Core/ChunkKey.cs" />
     <Compile Include="../Core/Chunk.cs" Link="Core/Chunk.cs" />
     <Compile Include="../Meshing/PaddedSnapshot.cs" Link="Meshing/PaddedSnapshot.cs" />
+    <Compile Include="../Gen/Noise.cs" Link="Gen/Noise.cs" />
+    <Compile Include="../Gen/HeightCache.cs" Link="Gen/HeightCache.cs" />
+    <Compile Include="../Gen/TerrainGenerator.cs" Link="Gen/TerrainGenerator.cs" />
   </ItemGroup>
 </Project>

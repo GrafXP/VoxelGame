@@ -1,0 +1,152 @@
+using System;
+using Xunit;
+
+namespace VoxelGame.Tests;
+
+/// <summary>
+/// The min/max classification decides, for the large majority of the view
+/// volume, that a chunk needs no voxels, no mesh and no node at all. Getting it
+/// wrong in one direction wastes the entire optimization; getting it wrong in the
+/// other fills soil with stone or punches holes in the ground.
+/// </summary>
+public class HeightCacheTests
+{
+    private const int Size = VoxelConstants.ChunkSize;
+    private const int Soil = VoxelConstants.SoilDepthVoxels;
+
+    private static HeightCache Flat(int height)
+    {
+        int[] heights = new int[VoxelConstants.ChunkSizeSquared];
+        Array.Fill(heights, height);
+        return new HeightCache(0, 0, 0, heights);
+    }
+
+    [Fact]
+    public void MinAndMaxBracketEveryColumn()
+    {
+        int[] heights = new int[VoxelConstants.ChunkSizeSquared];
+        for (int i = 0; i < heights.Length; i++)
+        {
+            heights[i] = 100 + (i * 37 % 61) - 30;
+        }
+
+        var cache = new HeightCache(3, -4, 0, heights);
+
+        foreach (int h in heights)
+        {
+            Assert.InRange(h, cache.MinSurfaceY, cache.MaxSurfaceY);
+        }
+
+        Assert.Contains(cache.MinSurfaceY, heights);
+        Assert.Contains(cache.MaxSurfaceY, heights);
+    }
+
+    [Fact]
+    public void HeightsAreIndexedByXThenZ()
+    {
+        int[] heights = new int[VoxelConstants.ChunkSizeSquared];
+        heights[0 * Size + 1] = 10;   // lx = 1, lz = 0
+        heights[1 * Size + 0] = 20;   // lx = 0, lz = 1
+
+        var cache = new HeightCache(0, 0, 0, heights);
+
+        Assert.Equal(10, cache.SurfaceY(1, 0));
+        Assert.Equal(20, cache.SurfaceY(0, 1));
+    }
+
+    [Fact]
+    public void ChunkKeyAndLodAreCarriedThrough()
+    {
+        var cache = new HeightCache(5, -7, 2, new int[VoxelConstants.ChunkSizeSquared]);
+
+        Assert.Equal(5, cache.ChunkX);
+        Assert.Equal(-7, cache.ChunkZ);
+        Assert.Equal(2, cache.Lod);
+    }
+
+    [Fact]
+    public void AWrongLengthHeightmapIsRejected()
+    {
+        Assert.Throws<ArgumentException>(() => new HeightCache(0, 0, 0, new int[16]));
+    }
+
+    [Fact]
+    public void ChunksEntirelyAboveTheSurfaceAreAir()
+    {
+        // Surface at 100, so chunk 3 spans voxels 96..127 and straddles it while
+        // chunk 4 starts at 128 and is clear sky.
+        HeightCache cache = Flat(100);
+
+        Assert.Equal(ChunkFill.Mixed, cache.Classify(3));
+        Assert.Equal(ChunkFill.Air, cache.Classify(4));
+        Assert.Equal(ChunkFill.Air, cache.Classify(15));
+    }
+
+    [Fact]
+    public void TheChunkStartingOneVoxelAboveTheSurfaceIsAir()
+    {
+        // Surface exactly at a chunk boundary minus one: chunk 3 ends at 95.
+        HeightCache cache = Flat(95);
+
+        Assert.Equal(ChunkFill.Mixed, cache.Classify(2));
+        Assert.Equal(ChunkFill.Air, cache.Classify(3));
+    }
+
+    [Fact]
+    public void ChunksWellBelowTheSurfaceAreStone()
+    {
+        HeightCache cache = Flat(200);
+
+        Assert.Equal(ChunkFill.Stone, cache.Classify(0));
+        Assert.Equal(ChunkFill.Stone, cache.Classify(4));
+        Assert.Equal(ChunkFill.Mixed, cache.Classify(6));
+    }
+
+    [Fact]
+    public void TheSoilMarginKeepsTheChunkUnderTheSurfaceOutOfStone()
+    {
+        // Surface at exactly the top of chunk 4 (voxel 159). That chunk plainly
+        // has soil in it. The one below tops out at 127, which is 32 voxels down
+        // — comfortably past the soil — so it is stone.
+        HeightCache cache = Flat(159);
+
+        Assert.Equal(ChunkFill.Mixed, cache.Classify(4));
+        Assert.Equal(ChunkFill.Stone, cache.Classify(3));
+    }
+
+    [Fact]
+    public void StoneStartsExactlyOneVoxelBelowTheDeepestSoil()
+    {
+        // The lowest non-stone voxel is at MinSurfaceY - Soil + 1. A chunk whose
+        // top lands on it must be Mixed; one voxel lower must be Stone. Off by
+        // one here and the deepest dirt layer silently turns to stone.
+        int top = 128 - 1;
+
+        HeightCache justTooHigh = Flat(top + Soil - 1);
+        Assert.Equal(ChunkFill.Mixed, justTooHigh.Classify(3));
+
+        HeightCache justDeepEnough = Flat(top + Soil);
+        Assert.Equal(ChunkFill.Stone, justDeepEnough.Classify(3));
+    }
+
+    [Fact]
+    public void ARaggedColumnIsMixedAcrossItsWholeSurfaceRange()
+    {
+        // One tall spike is enough to force every chunk it reaches to be real.
+        int[] heights = new int[VoxelConstants.ChunkSizeSquared];
+        Array.Fill(heights, 100);
+        heights[10 * Size + 10] = 200;
+
+        var cache = new HeightCache(0, 0, 0, heights);
+
+        Assert.Equal(100, cache.MinSurfaceY);
+        Assert.Equal(200, cache.MaxSurfaceY);
+
+        // Chunk 4 (128..159) is above the flat ground but inside the spike.
+        Assert.Equal(ChunkFill.Mixed, cache.Classify(4));
+        // Chunk 2 (64..95) is below every surface, spike included.
+        Assert.Equal(ChunkFill.Stone, cache.Classify(2));
+        // Chunk 7 (224..255) clears the spike.
+        Assert.Equal(ChunkFill.Air, cache.Classify(7));
+    }
+}
