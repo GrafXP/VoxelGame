@@ -2,8 +2,17 @@
 
 Minecraft-like voxel world at 0.25 m voxel resolution, C# on stock Godot.
 **The design and phase plan live in [PLAN.md](PLAN.md) — read it before making
-architectural decisions.** This file covers only the local environment and how
-to build/run, so no one has to go looking for it again.
+architectural decisions.** This file covers only the local environment, the
+workflow, and the engine gotchas that have already cost time once.
+
+## Workflow
+
+- **Phases are strictly sequential.** Do not start phase *n+1* until the
+  "Done when" of phase *n* is literally true on screen.
+- **Commit after finishing each phase**, once it builds and the "Done when" is
+  verified — not before starting the next one.
+- **Verify, don't assume.** Every phase so far has had at least one thing that
+  looked obviously correct and wasn't. Build it, run it, look at it.
 
 ## Toolchain (verified 2026-08-17)
 
@@ -17,7 +26,8 @@ to build/run, so no one has to go looking for it again.
 | Runtimes | 8.0.26, 9.0.15, 10.0.7 |
 | Actual runtime used | **.NET 10.0.7** — the `net8.0` TFM rolls forward. Confirmed at runtime, not assumed. |
 | `Godot.NET.Sdk/4.7.1` | Resolves from nuget.org; no local source or `NuGet.config` needed. (Also bundled at `GodotSharp\Tools\nupkgs\` if you ever go offline.) |
-| CPU count | 12 → `WorkerThreads` = 10 for phase 4 |
+| GPU | NVIDIA GTX 1070 Ti, Vulkan 1.4.312, Forward+ |
+| CPU count | 12 → `WorkerThreads` = 10 |
 
 ## Commands
 
@@ -27,12 +37,17 @@ Paths are absolute because the Godot binary is outside the repo.
 $godot = "I:\Tools\Godot_v4.7.1-stable_mono_win64\Godot_v4.7.1-stable_mono_win64_console.exe"
 $proj  = "I:\Data\Programming\Godot\VoxelGame"
 
-dotnet build VoxelGame.csproj          # fast C# compile check, no engine needed
+dotnet build VoxelGame.csproj                  # fast C# compile check, no engine needed
+dotnet test Tests/VoxelGame.Tests.csproj       # unit suite (engine-free, ~1 s)
+
 & $godot --headless --path $proj --build-solutions --quit   # build the way the editor does
 & $godot --headless --path $proj --import                   # reimport assets / rebuild .godot cache
 & $godot --headless --path $proj --quit-after 30            # run 30 frames, capture GD.Print output
 & $godot --path $proj                                       # run windowed (mouse gets captured)
 & $godot --path $proj -e                                    # open the editor
+
+# Render a frame to a PNG and quit — the only way to check visuals without a human.
+& $godot --path $proj --resolution 1280x720 -- --shot C:\path\to\out.png
 ```
 
 Notes that cost time to rediscover:
@@ -40,30 +55,74 @@ Notes that cost time to rediscover:
 - `dotnet build` and Godot both write the assembly to `.godot\mono\temp\bin\Debug\`.
   Deleting that directory is the reliable way to force a genuinely clean rebuild.
 - `--headless` runs fine with `Camera3D` / lights / `WorldEnvironment` (dummy
-  renderer), so headless is a valid smoke test for anything non-visual.
+  renderer), so headless is a valid smoke test for anything non-visual — but it
+  **cannot screenshot**, its renderer is a stub that returns an empty image.
+  The `--shot` path above must run windowed.
 - `--quit-after N` counts **frames**, not seconds.
+- Args for the game itself go after a bare `--`; read them with `OS.GetCmdlineUserArgs()`.
+
+## Engine gotchas
+
+These are verified against 4.7.1 specifically, not recalled from documentation.
+
+- **Front faces are CLOCKWISE.** Probed the engine's own `BoxMesh`: for every
+  triangle, the right-hand-rule normal of `(v0, v1, v2)` is the *exact opposite*
+  of the stored surface normal. `NaiveMesher.Faces` is written counter-clockwise
+  from outside and reversed at emission time. Get this wrong and chunks render
+  inside-out, which looks like terrain that vanishes when you look at it.
+- **`Transform3D` in `.tscn` is serialized ROW-major**, as
+  `(Xx, Yx, Zx, Xy, Yy, Zy, Xz, Yz, Zz, Ox, Oy, Oz)` — that is, the basis
+  *columns* are the axes, but the nine floats are written across rows. Writing
+  the three axis vectors in sequence silently transposes the basis and points the
+  camera somewhere else entirely. Verify with
+  `GD.Print(-cam.GlobalTransform.Basis.Z)` — that is the forward vector.
+- Godot resolves a C# script to a class **by file name**, so the top-level class
+  name must match its file.
 
 ## Layout
 
 Target structure is in PLAN.md §7. Currently present:
 
 ```
-project.godot          VoxelGame.csproj / .sln
-Main.cs                root Node3D script — logs the toolchain banner
+Core/
+  VoxelConstants.cs    every tunable number — nothing hardcoded elsewhere
+  VoxelType.cs         enum + IsSolid  (engine-free)
+  VoxelPalette.cs      material colors  (needs Godot; split out to keep Core testable)
+  Coords.cs            floor-safe world <-> chunk <-> local  (engine-free)
+  ChunkKey.cs          (X, Y, Z, Lod)  (engine-free)
+  Chunk.cs             nullable array + uniform value  (engine-free)
+Meshing/
+  NaiveMesher.cs       phase 1 throwaway; phase 2 replaces it with GreedyMesher
 Player/DebugFlyCamera.cs
-Scenes/Main.tscn       main scene
+Tools/Screenshot.cs    `-- --shot <path>` debug capture
+Tests/                 xunit; NOT in the .sln and excluded from the game csproj
+Scenes/Main.tscn
+Main.cs                phase 1 scaffold — builds and renders one chunk
 ```
 
 ## Conventions
 
-- Namespace `VoxelGame` throughout; `RootNamespace` is set in the csproj.
-- Nullable reference types are **enabled**. Keep the build at 0 warnings.
-- Godot requires a C# class name to match its file name for scripts attached to nodes.
-- Worker-thread code touches **no Godot API** (PLAN.md §4). Plain `float[]` / `int[]` only.
-- Never hardcode voxel/chunk numbers — they belong in `Core/VoxelConstants.cs` (PLAN.md §3).
+- Flat namespace `VoxelGame` throughout, regardless of folder.
+- Nullable reference types are **enabled**. Keep the build at **0 warnings**.
+- **Core stays free of Godot types** so it unit-tests without an engine. The test
+  project links those files in directly (`<Compile Include="../Core/...">`)
+  rather than referencing the game project, so anything that pulls in Godot
+  cannot be tested there. `VoxelPalette` exists solely to keep `VoxelType` clean.
+- The test tree is excluded from the game assembly via `<Compile Remove="Tests/**/*.cs" />`,
+  and deliberately kept out of `VoxelGame.sln` so the Godot editor's build does
+  not drag xunit along.
+- Meshers emit **unit-cube coordinates**. World scale (`VoxelSize * 2^Lod`) is
+  applied on the `MeshInstance3D` transform and nowhere else — this is what lets
+  one mesher serve every LOD level (PLAN.md §6.2).
+- Worker-thread code touches **no Godot API** (PLAN.md §4); plain `float[]` /
+  `int[]` only. Pure structs like `Vector3` / `Color` are fine.
 
 ## Phase status
 
 - **Phase 0 — Toolchain proof: done.** Builds from `dotnet` and from Godot's own
   MSBuild integration; scene loads, `_Ready` fires, free-fly camera works.
-- Next: phase 1 — voxel data model, `ChunkKey` with the LOD field, naive mesher.
+- **Phase 1 — Voxel data model and first cube: done.** 39 unit tests green.
+  One 8 m chunk renders with correct outward normals and material layering.
+  **Naive mesher baseline: 4996 quads / 9992 tris for the demo chunk** — this is
+  the number phase 2's greedy mesher must beat by a wide margin on the same chunk.
+- Next: phase 2 — greedy meshing with ambient occlusion, plus the padded 34³ snapshot.

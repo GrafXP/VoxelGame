@@ -8,4 +8,11 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Godot.NET.Sdk globs every .cs under the project directory. The test
+         project is built separately and references xunit, so keep it out of the
+         game assembly. -->
+    <Compile Remove="Tests/**/*.cs" />
+  </ItemGroup>
 </Project>

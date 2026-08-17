@@ -27,7 +27,12 @@ public partial class DebugFlyCamera : Camera3D
         Vector3 euler = Rotation;
         _yaw = euler.Y;
         _pitch = euler.X;
-        SetMouseCaptured(true);
+
+        // A screenshot run is unattended, so it must not seize the real cursor.
+        if (!Screenshot.Requested(out _))
+        {
+            SetMouseCaptured(true);
+        }
     }
 
     public override void _UnhandledInput(InputEvent @event)
