@@ -63,6 +63,44 @@ public class CloudFieldTests(ITestOutputHelper output)
             + $"so the deck can never reach full thickness; max is {density[^1]:F3}");
     }
 
+    /// <summary>
+    /// What fraction of the ground it actually rains on, which is the number the
+    /// "rain only under clouds" gate lives or dies by.
+    ///
+    /// Gating on <i>any</i> cloud is nearly a no-op: by the time the weather is wet
+    /// enough to rain, the deck's threshold has already dropped to
+    /// <see cref="VoxelConstants.CloudThresholdRain"/> and 81% of the sky is covered,
+    /// so "under a cloud" means "almost everywhere". Gating on cloud
+    /// <i>thickness</i> is what produces showers with edges you can walk out of.
+    /// </summary>
+    [Fact]
+    public void RainFallsUnderThickCloudOnly()
+    {
+        var field = new CloudField();
+        const int Side = 400;
+        const float Step = 12f;
+
+        int any = 0;
+        int thick = 0;
+        for (int j = 0; j < Side; j++)
+        for (int i = 0; i < Side; i++)
+        {
+            int thickness = field.Thickness(i * Step, j * Step, VoxelConstants.CloudThresholdRain);
+            if (thickness > 0) any++;
+            if (thickness >= VoxelConstants.RainCloudThicknessVoxels) thick++;
+        }
+
+        float anyFraction = any / (float)(Side * Side);
+        float thickFraction = thick / (float)(Side * Side);
+        output.WriteLine($"during rain: {anyFraction:P1} of ground under any cloud, "
+                       + $"{thickFraction:P1} under cloud at least "
+                       + $"{VoxelConstants.RainCloudThicknessVoxels} voxels thick");
+
+        Assert.InRange(thickFraction, 0.10f, 0.60f);
+        Assert.True(thickFraction < anyFraction * 0.85f,
+            "the thickness gate barely narrows anything, so rain still falls everywhere");
+    }
+
     [Fact]
     public void DensityStaysInUnitRange()
     {

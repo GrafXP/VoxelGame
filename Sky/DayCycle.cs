@@ -52,6 +52,8 @@ public partial class DayCycle : Node
 
     private DirectionalLight3D _sun = null!;
     private DirectionalLight3D _moon = null!;
+    private SkyCube _sunCube = null!;
+    private SkyCube _moonCube = null!;
     private Godot.Environment _environment = null!;
     private Sky _skyResource = null!;
     private ProceduralSkyMaterial _sky = null!;
@@ -113,6 +115,9 @@ public partial class DayCycle : Node
         cycle._sky = (ProceduralSkyMaterial)sky.SkyMaterial;
 
         sun.DirectionalShadowMaxDistance = VoxelConstants.ShadowMaxDistanceMeters;
+
+        cycle._sunCube = SkyCube.Install(root, "SunCube", VoxelConstants.SunCubeMeters, VoxelConstants.SunOverdrive);
+        cycle._moonCube = SkyCube.Install(root, "MoonCube", VoxelConstants.MoonCubeMeters, VoxelConstants.MoonOverdrive);
 
         cycle.Configure();
         root.AddChild(cycle);
@@ -178,13 +183,13 @@ public partial class DayCycle : Node
         _skyResource.RadianceSize = Sky.RadianceSizeEnum.Size128;
         _skyResource.ProcessMode = Sky.ProcessModeEnum.Realtime;
 
-        // The sky material draws a disc for every directional light in the scene,
-        // so this is where the sun and the moon become visible objects rather than
-        // just directions. Godot's default half-angle is 30 degrees, which is a
-        // haze covering a sixth of the sky rather than a sun; 4 degrees reads as a
-        // disc with a little bloom around it.
-        _sky.SunAngleMax = 4.0f;
-        _sky.SunCurve = 0.08f;
+        // The sky material's own sun disc is kept as a tight glow only — the visible
+        // body is a cube (see SkyCube), and two suns of different shapes in the same
+        // sky is worse than either alone. Godot's default half-angle is 30 degrees,
+        // a haze over a sixth of the sky; 2 degrees sits just inside the cube's own
+        // 2.9 and reads as the light bleeding around it.
+        _sky.SunAngleMax = 2.0f;
+        _sky.SunCurve = 0.02f;
     }
 
     private void Apply()
@@ -205,8 +210,21 @@ public partial class DayCycle : Node
         _sun.ShadowEnabled = SunPath.SunCastsShadow(Phase);
 
         (float east, float up, float north) = SunPath.Direction(Phase);
-        PointAt(_moon, (-east, -up, -north));
-        _moon.LightEnergy = VoxelConstants.MoonPeakEnergy * SunPath.Moonlight(Phase) * transmission;
+        var moonDirection = (-east, -up, -north);
+        PointAt(_moon, moonDirection);
+
+        float moonLight = SunPath.Moonlight(Phase);
+        _moon.LightEnergy = VoxelConstants.MoonPeakEnergy * moonLight * transmission;
+
+        // The bodies follow the camera so they read as being at infinity. Overcast
+        // hides them, which is the same `transmission` the light already uses.
+        Camera3D? camera = GetViewport().GetCamera3D();
+        if (camera is not null)
+        {
+            Vector3 eye = camera.GlobalPosition;
+            _sunCube.PointAt(eye, SunPath.Direction(Phase), _sun.LightColor, SunPath.SkyLight(Phase) * transmission);
+            _moonCube.PointAt(eye, moonDirection, MoonColor, moonLight * transmission);
+        }
 
         // The horizon burns; the zenith only warms. Pushing both all the way to
         // the dusk palette gives a flat orange dome — a real sunset is a bright

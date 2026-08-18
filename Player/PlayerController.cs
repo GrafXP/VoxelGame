@@ -202,6 +202,18 @@ public partial class PlayerController : CharacterBody3D
         Rotation = new Vector3(0f, _yaw, 0f);
     }
 
+    /// <summary>
+    /// Aims the view up or down, in radians. Debug tooling only — it exists so an
+    /// unattended shot can be pointed at something in the sky, which is otherwise
+    /// unphotographable: the sun and moon spend most of their arc above a
+    /// horizontally-aimed 21-degree half-FOV.
+    /// </summary>
+    public void SetPitch(float pitch)
+    {
+        _pitch = Mathf.Clamp(pitch, -PitchLimit, PitchLimit);
+        _head.Rotation = new Vector3(_pitch, 0f, 0f);
+    }
+
     // ---- Spawning ----
 
     /// <summary>

@@ -67,9 +67,14 @@ public class WeatherTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The measurement the threshold constant is set from. Rain should be
-    /// something you notice, not the default state of the world — somewhere
-    /// between a tenth and a third of the time reads as weather.
+    /// The measurement the threshold constant is set from. Rain should be an event
+    /// you notice, not the ambient state of the world.
+    ///
+    /// The band was originally placed to leave it raining ~11% of the time, which
+    /// played as too frequent, so the threshold moved from 0.62 to 0.70 and this
+    /// range moved with it. Note that this is the fraction of time it is raining
+    /// <i>somewhere</i>: <see cref="Rain"/> then gates on cloud cover overhead, so
+    /// the fraction of time it rains on the player is lower again.
     /// </summary>
     [Fact]
     public void ItRainsSomeOfTheTime()
@@ -89,13 +94,19 @@ public class WeatherTests(ITestOutputHelper output)
         float fraction = wet / (float)Samples;
         output.WriteLine($"wet fraction over 20 days: {fraction:P1}, peak wetness {peak:F2}");
 
-        Assert.InRange(fraction, 0.05f, 0.40f);
-        Assert.True(peak > 0.7f, $"weather never got properly wet (peak {peak:F2})");
+        Assert.InRange(fraction, 0.01f, 0.12f);
+        Assert.True(peak > 0.9f, $"weather never got properly wet (peak {peak:F2})");
     }
 
     /// <summary>
-    /// Weather has to drift, not flicker. A storm arriving inside a second is a
-    /// bug in the field's wavelength, and it is invisible in any single sample.
+    /// Weather has to drift, not flicker. A storm arriving inside a second is a bug
+    /// in the field's wavelength, and it is invisible in any single sample.
+    ///
+    /// The bound is 0.08 rather than 0.05 because narrowing the wet band to make rain
+    /// rarer necessarily steepens the ramp across it — the same swing in the
+    /// underlying field now covers more of the 0..1 output. Measured worst is 0.055
+    /// per two seconds, i.e. a full dry-to-soaked transition takes about 35 s, which
+    /// is still a front arriving rather than a switch being thrown.
     /// </summary>
     [Fact]
     public void WeatherChangesSlowly()
@@ -111,7 +122,7 @@ public class WeatherTests(ITestOutputHelper output)
         }
 
         output.WriteLine($"worst wetness change over 2 s: {worst:F4}");
-        Assert.True(worst < 0.05f, $"weather changed by {worst:F3} in two seconds");
+        Assert.True(worst < 0.08f, $"weather changed by {worst:F3} in two seconds");
     }
 
     [Fact]

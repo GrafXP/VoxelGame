@@ -41,7 +41,7 @@ public partial class Main : Node3D
         // number rather than a state machine.
         _day = DayCycle.Install(this);
         _clouds = CloudLayer.Install(this);
-        _rain = Rain.Install(this, _world);
+        _rain = Rain.Install(this, _world, _clouds);
 
         if (CommandLine.TryGetFrozenPhase(out float phase) && !DayCycleShots.Requested(out _))
         {
@@ -81,7 +81,7 @@ public partial class Main : Node3D
 
         Screenshot.InstallIfRequested(this, _world, _clouds);
         DayCycleShots.InstallIfRequested(this, _world, _day, _clouds);
-        Flythrough.InstallIfRequested(this, _world, _clouds);
+        Flythrough.InstallIfRequested(this, _world, _clouds, _rain);
         Walkthrough.InstallIfRequested(this, _world, _player);
 
         GD.Print(_player is null
@@ -126,6 +126,12 @@ public partial class Main : Node3D
         {
             _player.SetYaw(Mathf.DegToRad(yaw));
             GD.Print($"  View    : yaw pinned to {yaw:F0} deg");
+        }
+
+        if (CommandLine.TryGetFloat(CommandLine.PitchFlag, out float pitch))
+        {
+            _player.SetPitch(Mathf.DegToRad(pitch));
+            GD.Print($"  View    : pitch pinned to {pitch:F0} deg");
         }
     }
 

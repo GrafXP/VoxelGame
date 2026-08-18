@@ -15,7 +15,7 @@ namespace VoxelGame;
 /// <item><c>--time &lt;0..1&gt;</c> — freeze the day cycle at a phase (0 midnight, 0.5 noon).</item>
 /// <item><c>--daycycle &lt;n&gt;</c> — render n shots across one day into <c>--shot</c>'s directory.</item>
 /// <item><c>--wetness &lt;0..1&gt;</c> — force the weather, so rain can be photographed on demand.</item>
-/// <item><c>--yaw &lt;degrees&gt;</c> — aim the player's view, so a directional effect can be pointed at.</item>
+/// <item><c>--yaw &lt;degrees&gt;</c> / <c>--pitch &lt;degrees&gt;</c> — aim the view, so the sky can be photographed.</item>
 /// </list>
 /// </summary>
 public static class CommandLine
@@ -28,6 +28,7 @@ public static class CommandLine
     public const string DayCycleFlag = "--daycycle";
     public const string WetnessFlag = "--wetness";
     public const string YawFlag = "--yaw";
+    public const string PitchFlag = "--pitch";
 
     /// <summary>
     /// True when a debug tool is driving. Nothing may grab the real mouse cursor

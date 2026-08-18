@@ -95,6 +95,13 @@ RainParticles          = 5000
 RainFallSpeed          = 15f
 RainBoxMeters          = 20f      // lifetime = box height / fall speed, no longer
 RainDropWidthMeters    = 0.015f   // NOT 0.04 - rain falls through the camera, see 5.1
+RainMinWetness         = 0.15f    // below this the weather is wet but nothing is drawn
+RainCloudThicknessVoxels = 2      // rain needs THICK cloud, or it falls everywhere. See 5.1.
+SkyBodyDistanceMeters  = 400f     // inside the 512 m far plane; terrain still occludes it
+SunCubeMeters          = 26f      // ~3.7 degrees at that distance
+MoonCubeMeters         = 18f
+SunOverdrive           = 1.35f    // faces clip -> glowing blob, six-sided silhouette
+MoonOverdrive          = 0.9f     // faces survive -> reads as a solid cube
 
 // There is deliberately no ambient-light constant. `ambient_light_energy` is inert
 // while `ambient_light_sky_contribution` is 1.0 (measured), so the ambient level IS
@@ -344,6 +351,22 @@ object against the terrain and against itself, and transparency is a fight phase
 shadow frustum would have to cover roughly twice the view distance, spending the
 shadow map on sky to get a soft grey band on the ground.
 
+**The sun and the moon are cubes**, not the sky shader's round disc — everything
+else in this world is a cube. Real geometry parked a fixed distance along the
+body's direction and following the camera, so it reads as being at infinity while
+still being an object: **terrain and clouds occlude it**, and the sun genuinely
+sets behind a hill. Two things it needs that are easy to miss: fog disabled on the
+material (at 400 m even clear-weather fog eats 80% of it, and rain removes it
+entirely), and per-face brightness baked into vertex colors — it cannot be lit for
+real, because it *is* the light source, and an unshaded cube in one flat color
+reads as a hexagon rather than a cube.
+
+The sun and moon then want **different overdrive**, and there is no single value
+that serves both. Past ~1 the faces clip together into a glowing blob whose
+silhouette is still plainly six-sided, which is what a sun should look like; below
+1 the baked shading survives and it reads as a solid object, which is what the
+moon should look like.
+
 **Rain is `GPUParticles3D` in a box that follows the camera**, drawing a small
 elongated `BoxMesh` — blocky rain, literally. Three 4.7.1 specifics that each
 cost an afternoon:
@@ -365,9 +388,22 @@ pillars. 0.015 m reads as a streak. Emit into a narrower box too (20 m, not 32):
 drops that thin are invisible past ~15 m, so a wider box spends its particles on
 rain nobody can see and leaves the rain you can see looking sparse.
 
-Gate emission on one `SurfaceHeightMeters(x, z)` lookup per frame against the
-camera's Y. One lookup, and it is what stops rain from falling through the roof
-of every phase 5.2 cave.
+**Gate emission three ways, and make the gates different in kind.** Wetness is
+*weather* — is it raining anywhere. Sky above is *shelter* — one
+`SurfaceHeightMeters(x, z)` lookup per frame against the camera's Y, which is what
+stops rain falling through the roof of every phase 5.2 cave. Cloud cover overhead
+is *place*.
+
+That third gate is the one with a trap in it. Gating on the presence of *any* cloud
+is nearly a no-op: by the time the weather is wet enough to rain, the deck's
+threshold has already dropped and **81% of the sky is covered**, so "under a cloud"
+means "almost everywhere". Gate on cloud **thickness** instead and rain falls on
+36% of the ground — showers with edges you can walk out of. Sample it over a grid
+the width of the emitter rather than at a point, in the deck's own drifting frame,
+so a shower fades at its edges and travels with the cloud causing it. Vary the
+intensity with `AmountRatio`: it is the only one of `Amount`, `Emitting` and
+`AmountRatio` that does **not** restart the system, and cover changes every few
+steps as a deck edge passes overhead.
 
 **Weather is one value, not three effects.** `Sky/Weather.cs` runs a slow 1D
 noise over time into a wetness in `[0, 1]` that simultaneously raises cloud

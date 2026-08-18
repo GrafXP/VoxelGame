@@ -77,6 +77,10 @@ dotnet test Tests/VoxelGame.Tests.csproj       # unit suite (engine-free, ~1 s)
 & $godot --path $proj -- --time 0.25 --shot out.png     # 0 midnight, 0.25 sunrise, 0.5 noon
 & $godot --path $proj -- --wetness 1 --shot out.png     # force the rain on
 & $godot --path $proj -- --yaw -90 --shot out.png       # aim the view (degrees); -90 looks east
+& $godot --path $proj -- --yaw 0 --pitch 38 --shot out.png   # pitch too: the sky is otherwise
+                                                             # unphotographable, since the sun and
+                                                             # moon spend most of their arc above a
+                                                             # horizontally-aimed 21 deg half-FOV
 
 # Sprint the player in a straight line for N seconds. Reports distance against
 # what full speed would have covered, per-second progress (a stall averages away
@@ -222,6 +226,7 @@ Sky/
   Weather.cs           one wetness value -> clouds, sun, fog, rain  (engine-free)
   CloudField.cs        2D noise -> cloud thickness in cloud voxels  (engine-free)
   DayCycle.cs          the clock; drives sun, moon, sky colors, fog. Owns the weather.
+  SkyCube.cs           the sun and moon as actual cubes, parked 400 m out
   CloudLayer.cs        own grid at 4 m voxels, greedy-meshed, 5x5 treadmill
   Rain.cs              GpuParticles3D box that follows the camera
 Tools/
@@ -410,9 +415,26 @@ avoids the `.tscn` transform trap below.
   **`--walk` was measured as a distribution, not a run:** 8 runs of 5.1 give
   87–91% distance with 3 stalling, against 9 runs of phase 5 giving 87–91% with 3
   stalling. Indistinguishable — which is how the phase 5 over-claim came to light.
-  Not verified: the sky material's sun disc is configured (`SunAngleMax = 4°`) but
-  never got photographed in frame — the shot cameras have yaw (`--yaw`) but no
-  pitch, and the sun is above the frame whenever it is clear of the ridge line.
+  **The sun and the moon are cubes** (`Sky/SkyCube.cs`), not the sky shader's disc —
+  real geometry parked 400 m along their direction and following the camera, so
+  terrain and clouds occlude them and the sun sets behind a hill. Verified as an
+  8-frame arc sheet: it visibly tracks across the sky. Three things it needed, all
+  found by looking: fog disabled on the material (at 400 m clear-weather fog eats
+  80% of it), per-face brightness baked into vertex colors (it cannot be lit for
+  real — it *is* the light source, and a flat unshaded cube reads as a hexagon),
+  and **different overdrive for the two bodies** — past ~1 the faces clip into a
+  glowing blob with a six-sided silhouette, which is right for a sun and wrong for
+  a moon, so sun 1.35 / moon 0.9. `--pitch` was added to photograph them at all;
+  the previous entry here flagged the sun as unverifiable for exactly that reason.
+  **Rain is rarer and falls only under thick cloud.** The wet band moved from 0.62
+  to 0.70 of the weather field, taking it from raining ~11% of the time to ~3.4%.
+  The cloud gate had a trap worth remembering: gating on the presence of *any*
+  cloud is nearly a no-op, because by the time the weather is wet enough to rain the
+  deck has closed over **81%** of the sky. Gating on cloud *thickness* (≥2 voxels)
+  puts it at **36%** of the ground, and a 1440 m flight under a forced storm
+  measures rain on 58% of frames at mean cover 0.51 — showers with edges, not a
+  global effect. Intensity rides `AmountRatio`, the only one of `Amount`/`Emitting`/
+  `AmountRatio` that does not restart the particle system.
 - Next: phase 5.2 — overhangs and caves. Then **5.3** water, **5.4** biomes and
   plants, then phase 6 — world modification (DDA voxel raycast, brushes, dirty
   propagation to the neighbors whose padded snapshots just went stale).

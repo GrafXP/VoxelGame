@@ -104,6 +104,39 @@ public partial class CloudLayer : Node3D
     /// <summary>Quads currently in the deck. The number worth comparing against a meshed chunk's 1,437.</summary>
     public int Quads { get; private set; }
 
+    /// <summary>
+    /// Fraction of the sky directly above <paramref name="world"/> that carries
+    /// cloud thick enough to rain, in <c>[0, 1]</c>.
+    ///
+    /// This is what makes rain fall <i>under clouds</i> rather than everywhere at
+    /// once — see <see cref="Rain"/>. Sampled over a grid the width of the rain
+    /// emitter rather than at a single point, so a shower fades in and out at its
+    /// edges instead of switching; and sampled in the layer's own drifting frame, so
+    /// the shower travels with the cloud that is causing it.
+    ///
+    /// The test is <see cref="VoxelConstants.RainCloudThicknessVoxels"/>, not "any
+    /// cloud at all": during a storm the deck covers 81% of the sky, so the weaker
+    /// gate would leave rain falling essentially everywhere.
+    ///
+    /// Cheap on purpose: nine noise samples a frame, against the alternative of
+    /// asking the question per particle.
+    /// </summary>
+    public float RainCoverAt(Vector3 world)
+    {
+        Vector3 local = world - Position;
+        float step = VoxelConstants.RainBoxMeters * 0.5f;
+
+        int covered = 0;
+        for (int j = -1; j <= 1; j++)
+        for (int i = -1; i <= 1; i++)
+        {
+            int thickness = _field.Thickness(local.X + i * step, local.Z + j * step, _threshold);
+            if (thickness >= VoxelConstants.RainCloudThicknessVoxels) covered++;
+        }
+
+        return covered / 9f;
+    }
+
     /// <summary>One line of deck state, for the debug tools.</summary>
     public string Summary() =>
         $"{Tiles} tiles ({VoxelConstants.CloudVoxelMeters:F0} m voxels, "

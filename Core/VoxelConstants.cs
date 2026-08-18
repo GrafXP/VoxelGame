@@ -421,10 +421,30 @@ public static class VoxelConstants
     /// strength. <c>WeatherTests</c> reports the percentiles and asserts what
     /// fraction of a long run this leaves raining.
     /// </summary>
-    public const float WeatherWetThreshold = 0.62f;
+    public const float WeatherWetThreshold = 0.70f;
 
     /// <inheritdoc cref="WeatherWetThreshold"/>
-    public const float WeatherWetFull = 0.78f;
+    public const float WeatherWetFull = 0.80f;
+
+    /// <summary>
+    /// Wetness below which no rain is drawn at all.
+    ///
+    /// Separate from <see cref="WeatherWetThreshold"/> on purpose: the threshold
+    /// decides when the weather turns, this decides when it is worth rendering.
+    /// Together with the cloud gate in <see cref="Rain"/> they are what stop rain
+    /// from being the ambient state of the world.
+    /// </summary>
+    public const float RainMinWetness = 0.15f;
+
+    /// <summary>
+    /// How thick the cloud overhead must be before it rains, in cloud voxels.
+    ///
+    /// Gating on the mere presence of cloud is nearly a no-op: by the time the
+    /// weather is wet enough to rain the deck has already closed over 81% of the
+    /// sky, so "under a cloud" means "almost everywhere". Requiring real thickness
+    /// is what gives a shower edges you can walk out of.
+    /// </summary>
+    public const int RainCloudThicknessVoxels = 2;
 
     // ---- Clouds ----
     //
@@ -545,6 +565,39 @@ public static class VoxelConstants
 
     /// <inheritdoc cref="RainDropLengthMeters"/>
     public const float RainDropWidthMeters = 0.015f;
+
+    // ---- The sun and the moon as objects ----
+
+    /// <summary>
+    /// How far out the sun and moon cubes are parked. Inside the camera's 512 m far
+    /// plane, and far enough that terrain within the 64 m view distance occludes
+    /// them properly — which is what makes the sun set behind a hill rather than
+    /// through it.
+    /// </summary>
+    public const float SkyBodyDistanceMeters = 400f;
+
+    /// <summary>Sun cube edge length. 20 m at 400 m subtends about 2.9 degrees.</summary>
+    public const float SunCubeMeters = 26f;
+
+    /// <summary>The moon reads as smaller than the sun, as it should.</summary>
+    public const float MoonCubeMeters = 18f;
+
+    /// <summary>
+    /// How far past full white the sky bodies are driven. Their material is
+    /// unshaded, so albedo is the final color, and a sun peaking at the same value
+    /// as the sky behind it reads as a pale sticker instead of a light source. The
+    /// faces clip together at this level and the cube reads as a glowing blob — but
+    /// its silhouette stays plainly six-sided. 1.35 is the balance point: bright enough
+    /// to read as a light, dim enough that the darkest of the three visible faces
+    /// (0.55 x 1.35 = 0.74) stays distinguishable from the two that clip.
+    /// </summary>
+    public const float SunOverdrive = 1.35f;
+
+    /// <summary>
+    /// Below 1, so the moon keeps its baked face shading and reads as a solid object
+    /// rather than a lamp. There is no single value that suits both bodies.
+    /// </summary>
+    public const float MoonOverdrive = 0.9f;
 
     // ---- Derived. Never write these numbers out by hand. ----
 
