@@ -227,7 +227,7 @@ Sky/
   CloudField.cs        2D noise -> cloud thickness in cloud voxels  (engine-free)
   DayCycle.cs          the clock; drives sun, moon, sky colors, fog. Owns the weather.
   SkyCube.cs           the sun and moon as actual cubes, parked 400 m out
-  CloudLayer.cs        own grid at 4 m voxels, greedy-meshed, 5x5 treadmill
+  CloudLayer.cs        own grid at 8 m voxels, greedy-meshed, 5x5 treadmill
   Rain.cs              GpuParticles3D box that follows the camera
 Tools/
   CommandLine.cs       the `--` arg surface in one place
@@ -293,14 +293,14 @@ avoids the `.tscn` transform trap below.
   pastel cast is simply what full-sky ambient gives, and it is unchanged from
   phase 3 through 5.1 to within ±2% of terrain brightness, A/B measured. To change
   the ambient level, change the sky's luminance.
-  Terrain shaping was swept numerically, not eyeballed. The metrics that matter
-  at 0.25 m: **mean terrace tread** (flat run along a row — the default gain of
-  0.5 gave 4.9 voxels, i.e. contour-step terrain), **spike fraction** (columns
-  above all four neighbors — stays ~0.00%, so what looks like single-voxel litter
-  in an oblique render is terrace risers, not noise), and **worst one-voxel step**
-  (2, against a `SoilDepthVoxels` margin of 4). That last one is load-bearing:
-  skipping uniform-stone chunks is only sound while it stays under the margin, and
-  `TerrainGeneratorTests` asserts it.
+  Terrain shaping was swept numerically, not eyeballed. The raised-relief pass
+  now occupies 24–101 m of the 128 m world — 77 m of relief, up from 22 m — at a
+  measured mean slope of 0.341 voxels per voxel. Scaling wavelength with amplitude
+  is load-bearing: raising amplitude alone produced 0.327% blocked approaches;
+  the shipped shape leaves only 0.006%. Its worst one-column step is 3 voxels
+  against a `SoilDepthVoxels` margin of 6. That margin, not universal walkability,
+  is the invariant: skipping uniform-stone chunks is sound only while the worst
+  step stays below it, and `TerrainGeneratorTests` asserts that.
 - **Phase 4 — Streaming and threading: done.** 99 unit tests green. 10 worker
   threads, load radius 8 chunks as a **disc** (a square's corners sit 1.41x the
   view distance out, a third more columns for terrain you cannot see), jobs
@@ -364,11 +364,12 @@ avoids the `.tscn` transform trap below.
   eye movement is the 60 Hz/144 fps mismatch, not the player (see gotchas).
   `StepHeightMeters` is **0.8, not Minecraft's 0.6**, chosen from measurement — a
   choice made against the terrain, and the one number here worth re-checking if
-  terrain shaping changes:
-  `TerrainWalkabilityTests` histograms the rise a walker meets over one probe
-  length — 98.7% of the world is flat or one voxel, 99.97% within two, worst case
-  anywhere exactly three (0.75 m). 0.6 m leaves 0.03% of the world as invisible
-  walls; 0.8 m leaves none. That test is a regression guard on terrain shaping.
+  terrain shaping changes. `TerrainWalkabilityTests` histograms the rise a walker
+  meets over one probe length. With the raised relief, 96.8% is within one voxel,
+  99.85% within two, 99.99% within three, and 0.006% exceeds the step allowance.
+  That nonzero tail is intentional: not every mountain face needs to be walkable.
+  The test guards against ordinary terrain becoming broadly impassable; it does
+  not require the worst sample in the world to fit under the player's step.
   `CollisionBuildsPerFrame` is **1**: a `ConcavePolygonShape3D` over a chunk costs
   2.0 ms mean / 11.8 ms worst, far more than a mesh upload, and 2 per frame put
   three frames over 33 ms in a minute. Demand is ~9/s against 60/s of capacity.
@@ -380,7 +381,7 @@ avoids the `.tscn` transform trap below.
   One phase value drives the sun, moon, sky colors, fog and ambient; one *wetness*
   value drives cloud coverage, sun energy, fog density and the rain. Clouds are
   blocky and greedy-meshed but live **outside the voxel grid** — their own 5×5
-  treadmill of 128 m tiles at **4 m voxels**, which is the project's first geometry
+  treadmill of 256 m tiles at **8 m voxels**, which is the project's first geometry
   at a coarser voxel scale and a deliberate rehearsal for LOD: **the mesher needed
   no change at all**, only the scale on the tile transform, which is exactly what
   PLAN.md 6.2 promises.
@@ -404,9 +405,10 @@ avoids the `.tscn` transform trap below.
   are set from measured percentiles or the heaviest storm caps at half strength;
   and a 0.04 m raindrop passing 0.5 m from the eye is 70 px of solid white, so
   rain looked like falling marble pillars until the drops went to 0.015 m.
-  The deck is sized by **reach**, not looks: it only enters the frame past
-  `(altitude − eye) / tan(halfFovY)` ≈ 160 m, so 4 m voxels buy 640 m of deck at
-  the same 25 draw calls that 2 m voxels spent on 320 m.
+  The deck is sized by **reach**, not looks. After the relief increase, the binding
+  case is a player in the deepest valley, about 120 m below the deck; it first
+  enters the frame roughly 305 m away. 8 m voxels buy 1,280 m of deck at the same
+  25 draw calls that the original 2 m voxels spent on 320 m.
   Cloud meshing runs on a **dedicated `BelowNormal` thread, not the task pool** —
   the first version used `Task.Run`, which runs at normal priority and therefore
   preempts the ten chunk workers the player's collision shapes are waiting on. It

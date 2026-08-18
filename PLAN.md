@@ -84,9 +84,9 @@ ShadowMaxDistance      = 64f      // = view distance, not Godot's 100 m default
 WeatherPeriodSeconds   = 480f
 WeatherWetThreshold    = 0.62f    // both set from the field's MEASURED percentiles,
 WeatherWetFull         = 0.78f    // not from its nominal [0,1] range - see 5.1
-CloudAltitudeMeters    = 96f      // terrain peaks near 52 m
-CloudVoxelMeters       = 4.0f     // 16x VoxelSize - sized for the deck's reach, see 5.1
-CloudTileRadius        = 2        // 5x5 tiles of 128 m = 640 m across
+CloudAltitudeMeters    = 144f     // raised terrain peaks near 101 m
+CloudVoxelMeters       = 8.0f     // 32x VoxelSize - reaches the deck from the deepest valley
+CloudTileRadius        = 2        // 5x5 tiles of 256 m = 1280 m across
 CloudThresholdClear    = 0.56f    // -> 26% of sky covered (measured)
 CloudThresholdRain     = 0.42f    // -> 81% (measured)
 CloudDensityFull       = 0.76f    // measured ceiling, not 1.0 - see 5.1
@@ -324,7 +324,7 @@ from 2D noise, and run it through `PaddedSnapshot` and `GreedyMesher`
 Drift is a **transform, not a re-mesh**: keep a 3×3 treadmill of tiles around the
 player and re-tile only when it crosses a boundary.
 
-**This is a free rehearsal for section 6.** The cloud voxel is 4 m — 16x
+**This is a free rehearsal for section 6.** The cloud voxel is 8 m — 32x
 `VoxelSize` — and the only thing in the project that knows is the
 `MeshInstance3D` transform. If the mesher needs so much as a flag to draw clouds
 at a coarser scale, section 6.2's whole premise is wrong, and it is enormously
@@ -332,11 +332,11 @@ cheaper to discover that here than three phases into LOD. (It did not: the meshe
 was untouched.)
 
 Size the deck by **reach**, not by looks. From eye level the deck only enters the
-frame at a horizontal distance of `(altitude - eye) / tan(halfFovY)` — about 160 m
-at 96 m altitude — so a deck that stops short of that is a deck the player never
-sees, which is what a 320 m deck of 2 m voxels did. Doubling the voxel doubles the
-tile, and therefore the reach, *at the same draw-call count*: 4 m voxels give 640 m
-across and 25 nodes, where widening the treadmill to r=3 would have cost 49.
+frame at a horizontal distance of `(altitude - eye) / tan(halfFovY)`. The first
+2 m deck stopped where it became visible; 4 m fixed that for the original terrain,
+then the raised relief made a player in the deepest valley the binding case at
+roughly 305 m. Doubling again gives 8 m voxels and 1,280 m across *at the same
+25-node draw-call count*, where widening the treadmill to r=3 would have cost 49.
 
 Mesh the tiles **off the main thread**, split where section 4 splits the world
 pipeline. The greedy sweep costs the same ~7 ms on a three-voxel cloud slab as on a
@@ -490,7 +490,10 @@ instrumented:
 - `StepHeightMeters = 0.8` was chosen against the measured terrain, and CLAUDE.md
   names terrain shaping as the one thing that should trigger a re-check.
   `TerrainWalkabilityTests` histograms the rise a walker meets over one probe
-  length; overhangs change that distribution. Re-run it and re-decide the number.
+  length; overhangs change that distribution. Re-run it and record the result,
+  but do not tune the player to clear every rise: rare cliffs and overhang faces
+  are legitimate obstacles. The regression is ordinary terrain becoming broadly
+  impassable, not a nonzero blocked bucket.
 - **`Walkthrough`'s footing metric compares the feet against `GetHeight`.** In a
   cave the feet are legitimately 20 m below it, so the walk test will report the
   player has fallen out of the world every time they go underground. It has to

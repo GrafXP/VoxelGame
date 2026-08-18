@@ -144,8 +144,10 @@ public class HeightCacheTests
 
         // Chunk 4 (128..159) is above the flat ground but inside the spike.
         Assert.Equal(ChunkFill.Mixed, cache.Classify(4));
-        // Chunk 2 (64..95) is below every surface, spike included.
-        Assert.Equal(ChunkFill.Stone, cache.Classify(2));
+        // Chunk 1 (32..63) is below every surface, spike included, and clear of the
+        // soil margin under the flat ground at 100. Chunk 2 ends at 95, which is
+        // inside that margin — which is the whole point of the margin.
+        Assert.Equal(ChunkFill.Stone, cache.Classify(1));
         // Chunk 7 (224..255) clears the spike.
         Assert.Equal(ChunkFill.Air, cache.Classify(7));
     }

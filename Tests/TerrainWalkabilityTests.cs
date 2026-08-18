@@ -4,13 +4,14 @@ using Xunit.Abstractions;
 namespace VoxelGame.Tests;
 
 /// <summary>
-/// How much of the terrain a walker can actually walk on.
+/// Distribution of terrain rises encountered by a walker.
 ///
 /// This is a terrain property, not a player property, which is why it lives with
 /// the generator: <see cref="VoxelConstants.StepHeightMeters"/> has to be chosen
 /// against the distribution of risers the world actually produces, and if terrain
-/// shaping ever changes, the number that matters is how much of the world just
-/// became a wall.
+/// shaping ever changes, the number that matters is how common blocked rises
+/// become. Rare cliffs are intentional terrain; ordinary ground should not turn
+/// into a field of invisible walls.
 /// </summary>
 public class TerrainWalkabilityTests(ITestOutputHelper output)
 {
@@ -74,8 +75,9 @@ public class TerrainWalkabilityTests(ITestOutputHelper output)
         output.WriteLine($"step allowance {allowance} voxels: {100.0 * blocked / total:F3}% of the "
                        + $"world is a wall to a walker");
 
-        // A walker meets a wall this rarely. Terrain shaping that pushes past this
-        // has stopped being terrain and started being architecture.
+        // This is a distribution guard, not a demand that the entire world be
+        // walkable. Rare steep faces give mountains structure; a material fraction
+        // of blocked columns would instead make ordinary cross-country travel fail.
         Assert.True(100.0 * blocked / total < 1.0,
             $"{100.0 * blocked / total:F3}% of columns block a {allowance}-voxel step.");
     }

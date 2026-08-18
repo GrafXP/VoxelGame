@@ -188,7 +188,11 @@ public class CloudFieldTests(ITestOutputHelper output)
     [Fact]
     public void DeckReachesPastWhereItFirstBecomesVisible()
     {
-        const float EyeMeters = 32f;      // typical spawn height on this seed
+        // The deepest valley the height field produces, not the typical spawn: a
+        // player low in the world is furthest below the deck and therefore the one
+        // who needs the most reach. Raising the relief in phase 5.2 is what made
+        // this the binding case, and it broke the 4 m deck.
+        const float EyeMeters = 24f;
         const float HalfFovYDegrees = 21.5f;   // Godot's default 75 deg horizontal at 16:9
 
         float appearsAt = (VoxelConstants.CloudAltitudeMeters - EyeMeters)

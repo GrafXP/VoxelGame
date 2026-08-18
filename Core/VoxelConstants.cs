@@ -58,30 +58,60 @@ public static class VoxelConstants
     /// <summary>Default world seed. Terrain is a pure function of this and world position.</summary>
     public const int WorldSeed = 20260817;
 
-    /// <summary>Water line, in LOD0 voxels — 24 m. No water surface is drawn yet
-    /// (PLAN.md section 9); for now it only decides where sand goes.</summary>
-    public const int SeaLevelVoxels = 96;
-
-    /// <summary>Mean surface height, in LOD0 voxels — 28 m.</summary>
-    public const int TerrainBaseVoxels = 112;
-
-    /// <summary>Surface swing either side of the mean, in LOD0 voxels — ±24 m.</summary>
-    public const float TerrainAmplitudeVoxels = 96f;
+    /// <summary>Water line, in LOD0 voxels — 52 m. No water surface is drawn yet
+    /// (PLAN.md section 9); for now it only decides where sand goes.
+    ///
+    /// Placed by measurement rather than by taste: at this line 14% of the world's
+    /// columns come out sand, against the 17.8% phase 4 measured before the relief
+    /// was raised. Moving it one chunk further up doubles that.</summary>
+    public const int SeaLevelVoxels = 208;
 
     /// <summary>
-    /// Wavelength of the coarsest terrain octave, in meters. Roughly twice the
-    /// LOD0 view distance, so a hill reads as a hill rather than as noise.
+    /// Mean surface height, in LOD0 voxels — 64 m, the middle of the world.
+    ///
+    /// <see cref="TerrainBaseVoxels"/> ± <see cref="TerrainAmplitudeVoxels"/> is
+    /// deliberately <i>inside</i> <c>[1, WorldHeightVoxels - 2]</c>, so the clamp in
+    /// <c>TerrainGenerator</c> can never fire. A clamp that fires is a dead-flat
+    /// mesa at the ceiling or a dead-flat floor at bedrock, and it appears only in
+    /// the rare column that reaches the extreme — i.e. exactly where nobody looks
+    /// until they are standing on it.
     /// </summary>
-    public const float TerrainWavelengthMeters = 128f;
+    public const int TerrainBaseVoxels = 256;
 
     /// <summary>
-    /// Octaves at LOD0 — the finest is <c>128 / 2^6 = 2 m</c>. Going finer than
+    /// Surface swing either side of the mean, in LOD0 voxels — ±62 m nominal.
+    ///
+    /// Nominal, because gradient fBm never reaches its own extremes: measured over
+    /// 736k samples across 6 km the field spans −0.651 to +0.601, so the surface
+    /// really lands between 24 m and 101 m — 77 m of relief in a 128 m world. The
+    /// previous ±24 m put the whole world between 19 m and 41 m and left two thirds
+    /// of the vertical extent unused.
+    /// </summary>
+    public const float TerrainAmplitudeVoxels = 248f;
+
+    /// <summary>
+    /// Wavelength of the coarsest terrain octave, in meters.
+    ///
+    /// Scaled with <see cref="TerrainAmplitudeVoxels"/> on purpose: amplitude over
+    /// wavelength is slope, and slope is what decides whether the world is
+    /// walkable. Raising the amplitude 2.6x at the old 128 m wavelength takes the
+    /// mean slope from 0.264 to 0.440 voxels per voxel and the fraction of the
+    /// world that is a wall to a walker from 0.001% to 0.327% — measured. Scaling
+    /// both together lands at 0.341 and 0.065%, so the hills got taller without
+    /// getting steeper. Longer than the 64 m view distance, which means a hill is
+    /// now something you walk over rather than see the whole of.
+    /// </summary>
+    public const float TerrainWavelengthMeters = 320f;
+
+    /// <summary>
+    /// Octaves at LOD0 — the finest is <c>320 / 2^7 = 2.5 m</c>. Going finer than
     /// that is counterproductive: the octave's amplitude falls below a voxel, so
     /// it adds no visible shape while fragmenting the flat regions greedy meshing
-    /// depends on. Coarser levels drop the octaves that fall below their Nyquist
-    /// limit (PLAN.md 6.6).
+    /// depends on. One more than the old 7 because the base wavelength grew by
+    /// 2.5x and the finest octave has to stay near 2 m. Coarser levels drop the
+    /// octaves that fall below their Nyquist limit (PLAN.md 6.6).
     /// </summary>
-    public const int TerrainOctaves = 7;
+    public const int TerrainOctaves = 8;
 
     public const float TerrainLacunarity = 2.0f;
 
@@ -96,11 +126,13 @@ public static class VoxelConstants
     public const float TerrainGain = 0.58f;
 
     /// <summary>How far the domain warp displaces a sample, in meters. This is what
-    /// stops fBm ridges from reading as rolling blobs (PLAN.md phase 3).</summary>
-    public const float DomainWarpMeters = 28f;
+    /// stops fBm ridges from reading as rolling blobs (PLAN.md phase 3). Scaled
+    /// with <see cref="TerrainWavelengthMeters"/> — a warp that displaces by a
+    /// fixed distance is a progressively smaller nudge as the features grow.</summary>
+    public const float DomainWarpMeters = 70f;
 
     /// <summary>Wavelength of the warp field, in meters.</summary>
-    public const float DomainWarpWavelengthMeters = 96f;
+    public const float DomainWarpWavelengthMeters = 240f;
 
     /// <summary>The warp only needs a broad shove; fine octaves in it just add noise to noise.</summary>
     public const int DomainWarpOctaves = 3;
@@ -109,8 +141,14 @@ public static class VoxelConstants
     /// Voxels of soil above stone — the topmost is grass (or sand), the rest dirt.
     /// Also the safety margin in <see cref="HeightCache.Classify"/>: a chunk is
     /// only uniform stone once it is this far below every surface in its column.
+    ///
+    /// 6 rather than the 4 phase 3 shipped, because the margin has to stay clear of
+    /// the steepest single-voxel step the surface makes and the taller terrain
+    /// pushed that from 2 voxels to 3 (<c>TerrainGeneratorTests</c> asserts it).
+    /// At 4 the margin would be one voxel from being wrong, and being wrong here
+    /// means a uniform stone chunk with an exposed face — a hole in the ground.
     /// </summary>
-    public const int SoilDepthVoxels = 4;
+    public const int SoilDepthVoxels = 6;
 
     /// <summary>Surfaces no higher than this above the water line are sand, not grass.</summary>
     public const int BeachHeightVoxels = 4;
@@ -176,10 +214,11 @@ public static class VoxelConstants
     ///
     /// Chosen against the measured terrain rather than copied from Minecraft's
     /// 0.6 m. <c>TerrainWalkabilityTests</c> histograms the rise a walker meets
-    /// over one probe length: 98.7% of the world is flat or a single voxel, 99.97%
-    /// is within two, and the worst case anywhere is exactly three — 0.75 m. A
-    /// 0.6 m allowance therefore clears two voxels and leaves 0.03% of the world
-    /// as invisible walls; 0.8 m clears all three and leaves none.
+    /// over one probe length: with the raised relief 96.8% is within one voxel,
+    /// 99.85% within two, and 99.99% within three. A 0.8 m allowance handles the
+    /// ordinary terraced ground while deliberately leaving the rare 1 m cliff as
+    /// a real obstacle. The goal is reliable traversal of normal terrain, not a
+    /// guarantee that every mountain face can be walked straight up.
     /// </summary>
     public const float StepHeightMeters = 0.8f;
 
@@ -453,8 +492,19 @@ public static class VoxelConstants
     // re-meshes on every drift step, and eventually lands in phase 7's edit
     // deltas as terrain nobody placed.
 
-    /// <summary>Cloud deck altitude, in meters. Terrain peaks near 52 m.</summary>
-    public const float CloudAltitudeMeters = 96f;
+    /// <summary>
+    /// Cloud deck altitude, in meters. Terrain now peaks near 101 m, so 96 m put
+    /// the deck inside the mountains.
+    ///
+    /// Bounded from both sides, and the lower bound is the interesting one. The
+    /// deck only enters the frame past <c>(altitude - eye) / tan(halfFovY)</c>, and
+    /// with 77 m of relief the eye is anywhere from 24 m to 101 m — so the binding
+    /// case is a player in the deepest valley, who needs the deck to reach
+    /// <c>(144 - 24) / 0.39 = 305 m</c>. That is what set
+    /// <see cref="CloudVoxelMeters"/>. Higher than this and the sky goes empty in
+    /// valleys; lower and the peaks poke through it.
+    /// </summary>
+    public const float CloudAltitudeMeters = 144f;
 
     /// <summary>
     /// Edge length of one cloud voxel — 8x <see cref="VoxelSize"/>.
@@ -464,24 +514,29 @@ public static class VoxelConstants
     /// knows is the <c>MeshInstance3D</c> transform. If the mesher had needed so
     /// much as a flag, 6.2's premise would be wrong.
     ///
-    /// 4 m rather than the 2 m first tried, and the reason is reach, not looks.
+    /// 8 m rather than the 2 m first tried, and the reason is reach, not looks.
     /// From eye level the deck only enters the top of the frame at a horizontal
-    /// distance of <c>(altitude - eye) / tan(halfFovY)</c> — about 160 m here — so
-    /// a deck that stops at 160 m is a deck you never see. Doubling the voxel
-    /// doubles the tile and therefore the deck's reach to 320 m <i>at the same
+    /// distance of <c>(altitude - eye) / tan(halfFovY)</c>, and each doubling of
+    /// the voxel doubles the tile and therefore the deck's reach <i>at the same
     /// 25 draw calls</i>, where widening the treadmill to r=3 would have cost 49.
     /// Clouds are far away and blocky is the point, so the coarser voxel costs
     /// nothing that matters.
+    ///
+    /// 4 m was enough while terrain ran from 19 m to 41 m. With 77 m of relief the
+    /// binding case became a player standing in the deepest valley, 120 m below the
+    /// deck, who needs 305 m of reach against the 256 m that 4 m voxels gave — the
+    /// sky went empty in exactly the places with the best view of it. 8 m reaches
+    /// 512 m and settles it.
     /// </summary>
-    public const float CloudVoxelMeters = 4f;
+    public const float CloudVoxelMeters = 8f;
 
-    /// <summary>Thickest a cloud gets, in cloud voxels — 6 m.</summary>
+    /// <summary>Thickest a cloud gets, in cloud voxels — 24 m.</summary>
     public const int CloudThicknessMaxVoxels = 3;
 
     /// <summary>
     /// Tiles kept around the player in each direction, so the deck is a
-    /// (2r+1)² treadmill — 5×5 tiles of 64 m, 320 m across. The near edge sits
-    /// 96 m out, which the fog hides.
+    /// (2r+1)² treadmill — 5×5 tiles of 256 m, 1,280 m across. The large reach
+    /// keeps some deck in view from the deepest valley without adding draw calls.
     /// </summary>
     public const int CloudTileRadius = 2;
 
