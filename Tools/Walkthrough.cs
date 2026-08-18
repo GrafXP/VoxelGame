@@ -74,6 +74,12 @@ public partial class Walkthrough : Node
     private double _longestAirtime;
     private int _airborneEpisodes;
 
+    private readonly List<float> _eyeWalking = [];
+    private readonly List<float> _eyeAirborne = [];
+    private float _lastEyeY = float.MinValue;
+    private double _worstTickStep;
+    private float _worstTickRise;
+
     private Vector3 _stallAt;
     private double _stallSecond;
     private double _worstBucket = double.MaxValue;
@@ -104,6 +110,7 @@ public partial class Walkthrough : Node
     {
         _elapsed += delta;
         _stats.Sample(_elapsed, delta);
+        TrackEye();
 
         if (_elapsed < _duration) return;
 
@@ -140,6 +147,35 @@ public partial class Walkthrough : Node
         Measure(position, delta);
 
         _previous = position;
+    }
+
+    /// <summary>
+    /// What the eye actually sees, sampled per rendered frame rather than per
+    /// physics tick.
+    ///
+    /// The body is allowed to move in discrete jumps — that is how a capsule gets
+    /// onto a ledge at all. What must not jump is the camera, and the two are not
+    /// the same measurement: a 0.25 m body step is a 0.25 m camera jump only if
+    /// nothing smooths it. Climbing a hill at a metre a second should read as
+    /// about 7 mm per frame at 144 fps.
+    /// </summary>
+    private void TrackEye()
+    {
+        if (!_started) return;
+
+        float y = _player.Camera.GlobalPosition.Y;
+
+        if (_lastEyeY > float.MinValue)
+        {
+            // Split by footing. Airborne frames legitimately move the eye a long
+            // way — a jump leaves at 7.6 m/s, and at 60 Hz physics against a 144
+            // fps display that arrives as 126 mm every second or third frame.
+            // What must be smooth is the ground: walking is where a jolt has no
+            // physical excuse and reads as the world snapping.
+            (_player.IsOnFloor() ? _eyeWalking : _eyeAirborne).Add(MathF.Abs(y - _lastEyeY));
+        }
+
+        _lastEyeY = y;
     }
 
     /// <summary>Hold sprint forward, and jump on a timer.</summary>
@@ -190,6 +226,14 @@ public partial class Walkthrough : Node
         _pathLength += step;
         _bucketDistance += step;
 
+        // How far the body moved in a single tick, against what one tick of
+        // sprinting is worth. This is the number that says "teleport": smooth
+        // motion sits at the nominal step, and anything well above it is a jump
+        // the eye reads as the world snapping.
+        if (step > _worstTickStep) _worstTickStep = step;
+        float rise = position.Y - _previous.Y;
+        if (rise > _worstTickRise) _worstTickRise = rise;
+
         while (_walked >= _bucketEnds)
         {
             if (_bucketDistance < _worstBucket)
@@ -235,6 +279,8 @@ public partial class Walkthrough : Node
                + $"{_sunkTicks} ticks past {SinkLimit:F3} m, lowest feet {_lowestFeet:F2} m");
         GD.Print($"  footing  : on floor {100.0 * _onFloorTicks / Math.Max(_ticks, 1):F1}% of ticks, "
                + $"{_airborneEpisodes} airborne episodes, longest {_longestAirtime:F2} s");
+        PrintSmoothness();
+
         GD.Print($"  jumps    : {_jumps} asked for, {_player.JumpsMade} left the ground "
                + $"({(_jumps == _player.JumpsMade ? "none swallowed" : $"{_jumps - _player.JumpsMade} swallowed")})");
 
@@ -247,6 +293,36 @@ public partial class Walkthrough : Node
         GD.Print($"  shapes   : {_manager.TotalColliderMs:F0} ms of shape building total, "
                + $"{_manager.TotalColliderMs / Math.Max(_manager.TotalColliderBuilds, 1):F2} ms mean, "
                + $"{_manager.WorstColliderMs:F1} ms worst");
+    }
+
+    /// <summary>
+    /// The "does it feel like teleporting" verdict: the largest single jump the
+    /// body and then the camera made, against what one tick or one frame of
+    /// movement is actually worth.
+    /// </summary>
+    private void PrintSmoothness()
+    {
+        double tick = VoxelConstants.SprintSpeed / 60.0;
+        GD.Print($"  body     : worst tick moved {_worstTickStep:F3} m "
+               + $"({_worstTickStep / tick:F1}x the {tick:F3} m a tick is worth), "
+               + $"rose {_worstTickRise:F3} m");
+
+        PrintEye("walking", _eyeWalking);
+        PrintEye("airborne", _eyeAirborne);
+    }
+
+    private static void PrintEye(string label, List<float> steps)
+    {
+        if (steps.Count < 10)
+        {
+            GD.Print($"  eye {label,-9}: too few frames");
+            return;
+        }
+
+        steps.Sort();
+        GD.Print($"  eye {label,-9}: per frame p50 {steps[steps.Count / 2] * 1000f:F1} mm, "
+               + $"p99 {steps[(int)(steps.Count * 0.99)] * 1000f:F1} mm, "
+               + $"max {steps[^1] * 1000f:F0} mm over {steps.Count} frames");
     }
 
     /// <summary>

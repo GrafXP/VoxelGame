@@ -17,14 +17,27 @@ public readonly record struct PlayerIntent(float Forward, float Strafe, bool Jum
 
 /// <summary>
 /// The player (PLAN.md phase 5): a capsule on <see cref="CharacterBody3D"/> with
-/// gravity, jump, mouse-look, walk and sprint, plus the two things that quarter-
-/// meter voxels force on top of that.
+/// gravity, jump, mouse-look, walk and sprint, plus the three things that
+/// quarter-meter voxels force on top of that.
 ///
-/// <b>Stepping.</b> Terrain at 0.25 m rises in 1–2 voxel risers constantly, and a
+/// <b>Stepping.</b> Terrain at 0.25 m rises in 1–3 voxel risers constantly, and a
 /// capsule is stopped dead by anything taller than its radius. Without the step
 /// logic below, hillsides read as walls and the phase bar — "walk over hills" —
 /// is simply false. This is the "quarter-meter voxels first bite" that PLAN.md
 /// warns about, and it bites in movement, not in physics jitter.
+///
+/// <b>Climbing takes time.</b> A capsule cannot be carried onto a ledge
+/// continuously — the only place it can stand is with its center over the ledge,
+/// so the step is a move to a computed destination. Making that move instantly is
+/// what "it feels like teleporting" is made of: 0.35 m forward and up to 0.67 m
+/// up inside one tick, 2.6 times what a tick of sprinting is worth, and on a fine
+/// staircase it happens on every tick. So the body walks the step instead, over
+/// the two or three ticks it would take to cover that distance anyway.
+///
+/// <b>View smoothing.</b> What is left of that problem is Godot's floor snapping,
+/// which drops the body up to a step height in one tick with no velocity behind
+/// it. Movement the velocity cannot account for is handed to the camera as a debt
+/// and paid back over the next tenth of a second.
 ///
 /// <b>Spawn safety.</b> The world exists as noise long before it exists as
 /// geometry, so the player waits until the chunk under the spawn point actually
@@ -45,6 +58,8 @@ public partial class PlayerController : CharacterBody3D
         "move_forward", "move_back", "move_left", "move_right", "jump", "sprint",
     ];
 
+    private static readonly Vector3 HeadRest = new(0f, VoxelConstants.PlayerEyeHeightMeters, 0f);
+
     private ChunkManager _world = null!;
     private Node3D _head = null!;
     private Camera3D _camera = null!;
@@ -54,7 +69,21 @@ public partial class PlayerController : CharacterBody3D
 
     private bool _active;
     private float _coyote;
-    private float _stepDebt;
+
+    // A step in progress: the body walks this line over a few ticks instead of
+    // being placed at the far end of it in one.
+    private Vector3 _climbFrom;
+    private Vector3 _climbTo;
+    private float _climbElapsed;
+    private float _climbDuration;
+    private bool _climbing;
+
+    /// <summary>
+    /// How far the camera is still behind the body, in the body's own frame.
+    /// Non-zero only in the tenth of a second after the body jumps.
+    /// </summary>
+    private Vector3 _viewLag;
+
     private float _spawnX;
     private float _spawnZ;
     private double _spawnWait;
@@ -67,9 +96,6 @@ public partial class PlayerController : CharacterBody3D
     /// <summary>False while waiting for terrain to load under the spawn point.</summary>
     public bool Active => _active;
 
-    /// <summary>Feet height in meters — the body origin sits at the soles.</summary>
-    public float FeetY => GlobalPosition.Y;
-
     /// <summary>Ticks where something was in the way of the next step of movement.</summary>
     public long BlockedTicks { get; private set; }
 
@@ -78,7 +104,6 @@ public partial class PlayerController : CharacterBody3D
 
     /// <summary>Jumps that actually left the ground, as opposed to being asked for.</summary>
     public long JumpsMade { get; private set; }
-
 
     public void Bind(ChunkManager world) => _world = world;
 
@@ -99,11 +124,7 @@ public partial class PlayerController : CharacterBody3D
             Position = new Vector3(0f, VoxelConstants.PlayerHeightMeters * 0.5f, 0f),
         });
 
-        _head = new Node3D
-        {
-            Name = "Head",
-            Position = new Vector3(0f, VoxelConstants.PlayerEyeHeightMeters, 0f),
-        };
+        _head = new Node3D { Name = "Head", Position = HeadRest };
         AddChild(_head);
 
         _camera = new Camera3D { Name = "Eyes", Far = 512f };
@@ -147,6 +168,31 @@ public partial class PlayerController : CharacterBody3D
         Move(Scripted ?? ReadInput(), (float)delta);
     }
 
+    /// <summary>
+    /// Eases the camera back onto the body after the body jumped.
+    ///
+    /// On render frames rather than physics ticks, because this exists entirely
+    /// for the eye: at 144 fps against a 60 Hz tick, smoothing in lockstep with
+    /// physics would still deliver the movement in visible 60 Hz jumps.
+    /// </summary>
+    public override void _Process(double delta)
+    {
+        if (_viewLag == Vector3.Zero) return;
+
+        // Exponential, so the rate does not depend on the frame rate — but never
+        // closing faster than the cap, because an exponential opens at
+        // <c>lag / tau</c>, which for a two-voxel step is 6 m/s and is itself the
+        // jolt it was added to remove.
+        Vector3 eased = _viewLag * Mathf.Exp(-(float)delta / VoxelConstants.ViewSmoothingSeconds);
+        Vector3 capped = _viewLag.MoveToward(
+            Vector3.Zero, VoxelConstants.ViewCatchupSpeed * (float)delta);
+
+        _viewLag = eased.LengthSquared() > capped.LengthSquared() ? eased : capped;
+        if (_viewLag.Length() < 0.001f) _viewLag = Vector3.Zero;
+
+        _head.Position = HeadRest - _viewLag;
+    }
+
     public void MakeCurrent() => _camera.MakeCurrent();
 
     /// <summary>Points the player along a world-space yaw, in radians.</summary>
@@ -171,6 +217,8 @@ public partial class PlayerController : CharacterBody3D
 
         Velocity = Vector3.Zero;
         GlobalPosition = new Vector3(x, _world.SurfaceHeightMeters(x, z) + 2f, z);
+        _climbing = false;
+        ClearViewLag();
     }
 
     private void UpdateSpawn(double delta)
@@ -214,6 +262,7 @@ public partial class PlayerController : CharacterBody3D
         GlobalPosition = new Vector3(_spawnX, feet + VoxelConstants.SpawnClearanceMeters, _spawnZ);
         Velocity = Vector3.Zero;
         _active = true;
+        ClearViewLag();
 
         GD.Print($"  Player  : spawned at ({_spawnX:F1}, {feet:F2}, {_spawnZ:F1}) by {how}, "
                + $"{_spawnWait:F2} s after asking");
@@ -236,26 +285,42 @@ public partial class PlayerController : CharacterBody3D
 
     private void Move(PlayerIntent intent, float dt)
     {
+        float target = intent.Sprint ? VoxelConstants.SprintSpeed : VoxelConstants.WalkSpeed;
+
+        // A step already in progress owns the body until it finishes, which takes
+        // about three ticks — unless the player jumps, which has to be allowed to
+        // interrupt it. Three ticks is short, but a jump swallowed because you
+        // happened to ask for it while stepping over a kerb is not something a
+        // player can see the reason for.
+        if (_climbing)
+        {
+            if (!intent.Jump)
+            {
+                AdvanceClimb(dt);
+                return;
+            }
+
+            // Jump from wherever the climb had reached rather than completing it
+            // first: snapping to the far end is a teleport of most of a step, and
+            // the jump itself carries the body clear of the riser it was halfway
+            // over.
+            _climbing = false;
+        }
+
         // Yaw only: looking at your feet must not slow you down.
         var wish = new Vector3(intent.Strafe, 0f, -intent.Forward);
         if (wish.LengthSquared() > 1f) wish = wish.Normalized();
         wish = wish.Rotated(Vector3.Up, _yaw);
 
         bool onFloor = IsOnFloor();
-        float target = intent.Sprint ? VoxelConstants.SprintSpeed : VoxelConstants.WalkSpeed;
-
-        // Walk slower until the ground a step covered for free has been paid back,
-        // so climbing stairs cannot outrun walking on the flat.
-        if (_stepDebt > 0f)
-        {
-            target *= 1f - VoxelConstants.StepDebtRepayFraction;
-            _stepDebt = Mathf.Max(0f, _stepDebt - target * dt);
-        }
-
-        (float vx, float vz) = PlayerMotion.Accelerate(
-            Velocity.X, Velocity.Z, wish.X, wish.Z, target, onFloor, dt);
 
         _coyote = onFloor ? VoxelConstants.CoyoteSeconds : Mathf.Max(0f, _coyote - dt);
+
+        // Steering authority follows the coyote window, not the floor flag.
+        // Running over broken ground leaves the floor constantly, and dropping to
+        // air control every time makes it feel like skating.
+        (float vx, float vz) = PlayerMotion.Accelerate(
+            Velocity.X, Velocity.Z, wish.X, wish.Z, target, _coyote > 0f, dt);
 
         float vy = Velocity.Y;
         bool jumped = false;
@@ -286,25 +351,29 @@ public partial class PlayerController : CharacterBody3D
         // the obstacle stops registering at all — the player accelerates from rest
         // into the same wall forever. Measured as a dead stop lasting a full
         // second on a staircase every walker should have climbed.
-        if (!jumped && onFloor && TryStepUp(wish * target * dt))
+        if (!jumped && onFloor && TryFindStep(wish * target * dt, out Vector3 destination))
         {
-            // The step already carried the body forward, further than this tick's
-            // allowance. Spending the allowance again on top of it is what turns
-            // a staircase into a speed boost, so the horizontal velocity sits out
-            // one call and is put straight back for the next tick.
-            _stepDebt += VoxelConstants.StepAdvanceMeters - target * dt;
-
-            Velocity = new Vector3(0f, vy, 0f);
-            MoveAndSlide();
-            Velocity = new Vector3(vx, Velocity.Y, vz);
+            BeginClimb(destination, target);
+            AdvanceClimb(dt);
             return;
         }
 
+        float yBefore = GlobalPosition.Y;
         MoveAndSlide();
+
+        // Floor snapping is the other thing that moves the body without a velocity
+        // behind it: run off a ledge and it yanks the body down as much as a whole
+        // step height in one tick. Same treatment as a step — the eye gets it back
+        // gradually. Only downward, and only from the floor: a body that stopped
+        // short of where its velocity aimed has simply landed, and the camera
+        // should land with it.
+        float unexplained = GlobalPosition.Y - yBefore - vy * dt;
+        if (unexplained < 0f && onFloor) AddViewLag(new Vector3(0f, unexplained, 0f));
     }
 
     /// <summary>
-    /// Walks the body up onto a low obstacle, if that is what is in the way.
+    /// Finds where the body would have to stand to be up on a low obstacle, or
+    /// reports that the obstacle is not a step.
     ///
     /// Godot's <c>move_and_slide</c> has no step handling of its own: it slides
     /// along whatever it hits, and a voxel riser is a vertical wall whose slide
@@ -312,18 +381,18 @@ public partial class PlayerController : CharacterBody3D
     /// against <see cref="PhysicsBody3D.TestMove"/> so nothing moves until all
     /// three answers agree.
     ///
-    /// <b>The body is placed on the ledge, not merely lifted over it.</b> Lifting
-    /// alone leaves the capsule's center still behind the riser's face with
-    /// nothing beneath it, so Godot reports no floor, the snap-back sweep hits the
-    /// vertical face and rejects it as too steep, and the player falls again —
-    /// measured as a 0.44 m hop and a 0.13 s fall for every 0.25 m step. A capsule
-    /// simply cannot stand on a ledge until its center is over it.
+    /// The destination is forward as well as up, and that is not optional: a
+    /// capsule's lowest point is directly under its center, so it cannot rest on a
+    /// ledge until its center is over one. Lifting straight up instead leaves it
+    /// hanging behind the riser's face with nothing beneath it — measured as 43%
+    /// of ticks airborne, each ending in a drop.
     ///
     /// The landing check is the other half: without it the player also "steps"
     /// over the lip of a hole, floating across gaps a step wide.
     /// </summary>
-    private bool TryStepUp(Vector3 motion)
+    private bool TryFindStep(Vector3 motion, out Vector3 destination)
     {
+        destination = default;
         if (motion.LengthSquared() <= 0f) return false;
 
         Transform3D from = GlobalTransform;
@@ -338,8 +407,7 @@ public partial class PlayerController : CharacterBody3D
         // frame's motion. A capsule's lowest point is directly under its center,
         // so descending from anywhere short of that comes back down onto the face
         // it just cleared and reports a wall.
-        Vector3 probe = motion.Normalized()
-                      * (VoxelConstants.PlayerRadiusMeters + VoxelConstants.StepProbeSkinMeters);
+        Vector3 probe = motion.Normalized() * VoxelConstants.StepAdvanceMeters;
 
         Transform3D raised = from.Translated(lift);
         if (TestMove(raised, probe)) return false;                  // still blocked: a real wall
@@ -353,12 +421,88 @@ public partial class PlayerController : CharacterBody3D
         // the ledge edges that a capsule's rounded bottom actually lands on.
         if (landing.GetNormal().Y < Mathf.Cos(FloorMaxAngle)) return false;
 
-        GlobalPosition = advanced.Origin
-                       + landing.GetTravel()
-                       + new Vector3(0f, VoxelConstants.PlayerSafeMargin, 0f);
+        destination = advanced.Origin
+                    + landing.GetTravel()
+                    + new Vector3(0f, VoxelConstants.PlayerSafeMargin, 0f);
+
+        return true;
+    }
+
+    /// <summary>
+    /// Starts walking the body up onto a ledge, at the pace it was already moving.
+    ///
+    /// <b>This is the difference between climbing and teleporting.</b> Putting the
+    /// body straight onto the ledge moves it a third of a meter forward and up to
+    /// three voxels up inside one tick — 2.6 times what a tick of sprinting is
+    /// worth — and on a fine staircase that happens on <i>every</i> tick. No
+    /// amount of camera smoothing survives that: measured, the smoothing saturated
+    /// and passed 147 mm per frame straight through to the eye.
+    ///
+    /// Covering the same line over the few ticks it would take to walk that far
+    /// costs nothing and removes the artifact at the source. It also settles the
+    /// speed question the honest way — the path up a step is longer than the
+    /// ground it covers, so climbing is slightly slower than walking on the flat,
+    /// with no bookkeeping needed to stop stairs being a shortcut.
+    /// </summary>
+    private void BeginClimb(Vector3 destination, float pace)
+    {
+        _climbFrom = GlobalPosition;
+        _climbTo = destination;
+        _climbElapsed = 0f;
+        _climbDuration = Mathf.Min(
+            (destination - _climbFrom).Length() / Mathf.Max(pace, 0.1f),
+            VoxelConstants.StepClimbMaxSeconds);
+        _climbing = true;
 
         StepsTaken++;
-        return true;
+    }
+
+    /// <summary>
+    /// Moves the body along the step, and holds it there: physics is suspended for
+    /// the two or three ticks a climb lasts. The probe already proved the whole
+    /// path is clear, and letting gravity or floor snapping have an opinion in the
+    /// middle of it is what pulls the player back off the ledge.
+    /// </summary>
+    private void AdvanceClimb(float dt)
+    {
+        _climbElapsed += dt;
+
+        float t = _climbDuration <= 0f ? 1f : Mathf.Clamp(_climbElapsed / _climbDuration, 0f, 1f);
+        Vector3 next = _climbFrom.Lerp(_climbTo, t);
+
+        // Keep the real velocity, so the tick after the climb carries on at speed
+        // rather than accelerating from a standstill.
+        Velocity = new Vector3(Velocity.X, 0f, Velocity.Z);
+        GlobalPosition = next;
+
+        // Mid-climb counts as being on the ground: the player is on a stair, and
+        // a jump asked for here should work.
+        _coyote = VoxelConstants.CoyoteSeconds;
+
+        if (t >= 1f) _climbing = false;
+    }
+
+    /// <summary>
+    /// Hands the camera a displacement the body made in one tick, to be given back
+    /// over the next tenth of a second.
+    ///
+    /// Stored in the body's own frame so it can be applied straight to the head,
+    /// which rides the body's yaw. Converting once at the moment of the jump is
+    /// exact enough: nobody turns far inside 0.1 s.
+    /// </summary>
+    private void AddViewLag(Vector3 worldDisplacement)
+    {
+        Vector3 local = GlobalTransform.Basis.Inverse() * worldDisplacement;
+
+        // Capped, so a burst of steps cannot walk the camera away from the body.
+        _viewLag = (_viewLag + local).LimitLength(VoxelConstants.ViewLagLimit);
+        _head.Position = HeadRest - _viewLag;
+    }
+
+    private void ClearViewLag()
+    {
+        _viewLag = Vector3.Zero;
+        _head.Position = HeadRest;
     }
 
     private static void VerifyActions()

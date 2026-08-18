@@ -125,6 +125,18 @@ These are verified against 4.7.1 specifically, not recalled from documentation.
   that derives a probe distance from the current velocity therefore shrinks below
   the collision margin while blocked and stops seeing the obstacle at all. Probe
   with the motion the player is *asking* for, not the motion they have.
+- **`FloorSnapLength` is a teleport.** Run off a ledge and Godot yanks the body
+  down by up to the whole snap length inside one tick, with no velocity behind
+  it. It also silently undoes a manual step-up: the body was on the floor a
+  moment ago and is standing on nothing until it gets over the ledge, which is
+  exactly the case snapping exists to catch.
+- **Physics runs at 60 Hz and the display at 144.** The body therefore advances
+  ~133 mm on one frame in three and 0 mm on the others, whatever else is right.
+  It applies equally to every direction of movement, so it is not what an
+  asymmetric "this direction feels wrong" complaint is about — but it is the
+  floor on any per-frame smoothness measurement. Godot's `physics_interpolation`
+  is the fix if it ever matters; it would need the look rotation moved off the
+  interpolated transform to avoid adding input latency.
 
 ## Layout
 
@@ -246,9 +258,11 @@ avoids the `.tscn` transform trap below.
   normals and colors stay with the `ArrayMesh`) so nothing is meshed twice and
   nothing is read back off the GPU mid-frame. Spawn waits for a real body under
   the spawn column, then rides a raycast down onto it.
-  **60 s / 462 m of sprinting: 97% of the distance full speed would cover, 0 of
-  59 seconds stalled, worst sink 0.000 m, 65 m climbed, all 14 jumps registered,
-  p50 = p95 = p99 = max = 6.9 ms over 8,209 frames.** The phase 4 flythrough is
+  **60 s / 436 m of sprinting: 91% of the distance full speed would cover, 0 of
+  59 seconds stalled, worst sink 0.025 m, 63 m climbed, all 14 jumps registered,
+  p50 = p95 = p99 = 6.9 ms over 8,208 frames.** (91% rather than 100% is the
+  climb paying for itself: the path up a step is longer than the ground it
+  covers, so uphill is honestly slower than flat.) The phase 4 flythrough is
   unchanged at max 7.1 ms, and `uploads − evictions == mesh nodes` still holds.
   **Every phase 5 bug was invisible in a screenshot and obvious in `--walk`.** In
   order: the step probe descended onto the riser it was climbing (probe shorter
@@ -258,14 +272,29 @@ avoids the `.tscn` transform trap below.
   ledge edges (see gotchas); and a velocity-derived probe stopped detecting walls
   once `move_and_slide` had zeroed the velocity, dead-stopping the player for a
   full second on climbable ground.
-  `StepHeightMeters` is **0.8, not Minecraft's 0.6**, chosen from measurement:
+  **A step is walked, not taken.** The destination has to be forward as well as
+  up — a capsule cannot rest on a ledge until its center is over one — but moving
+  it there in a single tick is 0.35 m along and up to 0.67 m up, 2.6x what a tick
+  of sprinting is worth, and on a fine staircase that fires on *every* tick.
+  Reported as "walking up feels like teleporting", and no amount of camera
+  smoothing survives it: the smoothing saturated and passed 147 mm per frame
+  straight through. Covering the same line over the two or three ticks it would
+  take to walk that far costs nothing, and it settles the speed question without
+  bookkeeping — an earlier "step debt" throttle existed only to stop stairs being
+  a shortcut. Interpolating the body kinematically clips the riser corner by a
+  couple of centimeters for those ticks, which is where the 0.025 m of sink comes
+  from. The metrics that catch a regression here are **body worst tick** (1.1x a
+  tick's nominal movement; it was 2.6x) and **eye per frame while walking**.
+  Two smaller things the walk test found: jumps asked for mid-climb were
+  swallowed until the climb was made interruptible, and the remaining per-frame
+  eye movement is the 60 Hz/144 fps mismatch, not the player (see gotchas).
+  `StepHeightMeters` is **0.8, not Minecraft's 0.6**, chosen from measurement — a
+  choice made against the terrain, and the one number here worth re-checking if
+  terrain shaping changes:
   `TerrainWalkabilityTests` histograms the rise a walker meets over one probe
   length — 98.7% of the world is flat or one voxel, 99.97% within two, worst case
   anywhere exactly three (0.75 m). 0.6 m leaves 0.03% of the world as invisible
   walls; 0.8 m leaves none. That test is a regression guard on terrain shaping.
-  A step advances the body `radius + skin` in one tick, which made stair-stepped
-  ground **faster** than flat (measured 116% of ideal); `StepDebtRepayFraction`
-  walks it back off at half speed, restoring 97%.
   `CollisionBuildsPerFrame` is **1**: a `ConcavePolygonShape3D` over a chunk costs
   2.0 ms mean / 11.8 ms worst, far more than a mesh upload, and 2 per frame put
   three frames over 33 ms in a minute. Demand is ~9/s against 60/s of capacity.

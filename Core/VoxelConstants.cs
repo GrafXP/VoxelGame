@@ -195,21 +195,46 @@ public static class VoxelConstants
 
     /// <summary>
     /// Distance a single step carries the body forward — far enough to put the
-    /// capsule's center over the ledge instead of on its edge.
+    /// capsule's center over the ledge instead of on its edge, which is the only
+    /// place a capsule can actually stand.
     /// </summary>
     public const float StepAdvanceMeters = PlayerRadiusMeters + StepProbeSkinMeters;
 
     /// <summary>
-    /// Fraction of the speed given up while repaying the ground a step covered for
-    /// free.
-    ///
-    /// A step advances <see cref="StepAdvanceMeters"/> in one tick where the tick
-    /// was worth about a sixth of that, so stair-stepped ground is <i>faster</i>
-    /// than flat ground without this — measured at 116% of the distance a sprint
-    /// should cover. Repaying at half speed rather than by freezing outright keeps
-    /// the average honest without making the motion stutter.
+    /// Longest a single step may take to walk up, however slowly the player is
+    /// moving. Only a floor on the pace — a normal step finishes in about three
+    /// ticks.
     /// </summary>
-    public const float StepDebtRepayFraction = 0.5f;
+    public const float StepClimbMaxSeconds = 0.2f;
+
+    /// <summary>
+    /// Furthest the camera is ever allowed to trail the body — a hard stop, so
+    /// nothing can walk the view away from the player.
+    /// </summary>
+    public const float ViewLagLimit = 0.5f;
+
+    /// <summary>
+    /// How long the camera takes to absorb a jump in the body's position, as an
+    /// e-folding time.
+    ///
+    /// Steps no longer produce one — they are walked up over several ticks — but
+    /// Godot's floor snapping still does: run off a ledge and it yanks the body
+    /// down as much as <see cref="StepHeightMeters"/> inside a single tick, with
+    /// no velocity behind it.
+    /// </summary>
+    public const float ViewSmoothingSeconds = 0.08f;
+
+    /// <summary>
+    /// Ceiling on how fast the camera is allowed to catch up, whatever the
+    /// smoothing curve wants.
+    ///
+    /// An exponential closes the gap at <c>lag / tau</c>, which for a two-voxel
+    /// drop is 6 m/s — the smoothing itself then becomes the jolt. Capping the
+    /// rate leaves small pops to the exponential, where it is imperceptible, and
+    /// gives large ones a constant, gentle slide instead.
+    /// </summary>
+    public const float ViewCatchupSpeed = 3.0f;
+
 
     /// <summary>
     /// Collision margin. The risk register (PLAN.md section 8) names raising this
