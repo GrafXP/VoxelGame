@@ -159,6 +159,10 @@ public partial class CloudLayer : Node3D
             VertexColorUseAsAlbedo = true,
             Roughness = 1.0f,
             Metallic = 0.0f,
+            // Ground mist hides the finite LOD0 terrain ring. Clouds live far
+            // above that ring and must remain part of the sky instead of being
+            // depth-fogged away with distant ground geometry.
+            DisableFog = true,
         };
 
         Position = new Vector3(0f, VoxelConstants.CloudAltitudeMeters, 0f);

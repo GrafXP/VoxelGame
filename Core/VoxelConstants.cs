@@ -137,6 +137,33 @@ public static class VoxelConstants
     /// <summary>The warp only needs a broad shove; fine octaves in it just add noise to noise.</summary>
     public const int DomainWarpOctaves = 3;
 
+    // ---- Localized landforms ----
+
+    /// <summary>
+    /// World-space grid used only to place sparse feature primitives. A feature
+    /// has compact support smaller than half this spacing, so neighboring cells
+    /// cannot stack into an unbounded cliff and the grid itself never appears.
+    /// </summary>
+    public const float TerrainFeatureCellMeters = 96f;
+
+    /// <summary>Maximum jitter of a feature center inside its placement cell.</summary>
+    public const float TerrainFeatureJitterMeters = 8f;
+
+    /// <summary>Smallest horizontal feature radius.</summary>
+    public const float TerrainFeatureRadiusMinMeters = 20f;
+
+    /// <summary>Largest horizontal feature radius; kept below half the cell spacing.</summary>
+    public const float TerrainFeatureRadiusMaxMeters = 32f;
+
+    /// <summary>Smallest localized height change — ten meters.</summary>
+    public const float TerrainFeatureAmplitudeMinVoxels = 40f;
+
+    /// <summary>
+    /// Largest localized height change — twenty meters. Together with the cubic
+    /// transition widths this stays below the soil/classification slope margin.
+    /// </summary>
+    public const float TerrainFeatureAmplitudeMaxVoxels = 80f;
+
     /// <summary>
     /// Voxels of soil above stone — the topmost is grass (or sand), the rest dirt.
     /// Also the safety margin in <see cref="HeightCache.Classify"/>: a chunk is

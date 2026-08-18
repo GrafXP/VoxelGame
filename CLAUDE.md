@@ -213,6 +213,7 @@ Gen/
   Noise.cs             2D/3D Perlin + fBm + Nyquist octave clamp  (engine-free)
   HeightCache.cs       per-column heightmap + min/max + ChunkFill  (engine-free)
   CaveCarver.cs        trilinear 3D lattices + sound tunnel interval bound  (engine-free)
+  TerrainFeatures.cs   compact plateaus/basins/ridges/terraces  (engine-free)
   TerrainGenerator.cs  GetHeight(wx,wz,lod), BuildColumn, Generate  (engine-free)
 World/
   ChunkJob.cs          job kinds + blocking priority JobQueue  (engine-free)
@@ -370,9 +371,10 @@ avoids the `.tscn` transform trap below.
   `StepHeightMeters` is **0.8, not Minecraft's 0.6**, chosen from measurement — a
   choice made against the terrain, and the one number here worth re-checking if
   terrain shaping changes. `TerrainWalkabilityTests` histograms the rise a walker
-  meets over one probe length. With the raised relief, 96.8% is within one voxel,
-  99.85% within two, 99.99% within three, and 0.006% exceeds the step allowance.
-  That nonzero tail is intentional: not every mountain face needs to be walkable.
+  meets over one probe length. With localized landforms, 94.080% is within one
+  voxel, 98.807% within two, 99.584% within three, and 0.416% exceeds the step
+  allowance. That nonzero tail is intentional: not every mountain face needs to
+  be walkable.
   The test guards against ordinary terrain becoming broadly impassable; it does
   not require the worst sample in the world to fit under the player's step.
   `CollisionBuildsPerFrame` is **1**: a `ConcavePolygonShape3D` over a chunk costs
@@ -447,7 +449,7 @@ avoids the `.tscn` transform trap below.
   player counters, clock/sun/wetness, streaming queues and mesh accounting,
   collider and cloud build timings, and managed/resident memory. It is visible in
   interactive play and hidden from unattended tools unless `--hud` is supplied.
-- **Phase 5.2 — Overhangs and caves: done.** 171 tests green. `Noise` now has
+- **Phase 5.2 — Overhangs and caves: done.** 175 tests green. `Noise` now has
   deterministic bounded 3D gradient noise/fBm; `CaveCarver` samples three fields
   on a 4-voxel trilinear lattice. Two broad fields carve on
   `a² + b² < 0.03²`, producing a sparse connected network rather than blobs; the
@@ -475,6 +477,15 @@ avoids the `.tscn` transform trap below.
   and cancellation shares the eviction radius so cancelled request records cannot
   leave permanent interior holes. The outer 64 m LOD0 boundary is hidden by depth
   fog from 42–61 m until section 6 supplies the planned distant rings.
+  A terrain-shaping follow-up adds `TerrainFeatures`: hash-jittered compact
+  plateaus, basins, ridges and terraced shelves spaced on 96 m cells, with
+  20–32 m radii and 10–20 m of local relief. Shelf features blend toward their
+  center's broad-terrain anchor instead of inheriting a rounded hill, while ridge
+  crests follow the underlying range. Their supports cannot overlap, placement is
+  seam-continuous, and the existing cave/overhang fields cut the resulting larger
+  landforms. The six-voxel classification slope margin and the measured
+  walkability distribution both remain guarded by tests. Cloud geometry now
+  ignores environment fog, keeping the 42–61 m ground mist below the 144 m deck.
   The pre-followup 60 s flight baseline was p50/p95 6.9 ms, p99 7.1 ms, max
   16.4 ms and zero frames over 33 ms. The one requested post-fix walkthrough held
   the same 6.9 ms steady-state p99 with zero stalls and 767 live mesh nodes, still

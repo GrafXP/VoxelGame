@@ -17,6 +17,7 @@ public sealed class TerrainGenerator
     private readonly Noise _height;
     private readonly Noise _warpX;
     private readonly Noise _warpZ;
+    private readonly TerrainFeatures _features;
     private readonly CaveCarver _carver;
 
     public TerrainGenerator(int seed = VoxelConstants.WorldSeed)
@@ -29,6 +30,7 @@ public sealed class TerrainGenerator
         _height = new Noise(seed);
         _warpX = new Noise(seed ^ 0x51ED2701);
         _warpZ = new Noise(seed ^ 0x2F1B3A55);
+        _features = new TerrainFeatures(seed ^ unchecked((int)0x9E3779B9u));
         _carver = new CaveCarver(seed);
     }
 
@@ -281,6 +283,29 @@ public sealed class TerrainGenerator
     /// </summary>
     private float HeightInBaseVoxels(float mx, float mz, float cell)
     {
+        float voxels = BaseTerrainHeight(mx, mz, cell, out float dx, out float dz);
+
+        // Reuse part of the broad domain warp so compact feature outlines do not
+        // reveal their placement grid as perfect ellipses. Plateaus, basins and
+        // terraces anchor to the broad height at their own center, which lets
+        // their cores become genuinely flat instead of inheriting the base hill.
+        float featureX = mx + dx * 0.45f;
+        float featureZ = mz + dz * 0.45f;
+        if (_features.TrySample(featureX, featureZ, out TerrainFeature feature, out float shape, out float support))
+        {
+            float anchor = feature.Kind == TerrainFeatureKind.Ridge
+                ? voxels
+                : BaseTerrainHeight(feature.CenterX, feature.CenterZ, cell, out _, out _);
+            voxels = TerrainFeatures.ApplyHeight(feature, shape, support, voxels, anchor);
+        }
+
+        // Leave a voxel of floor and a voxel of sky, so no column is ever bottomless
+        // or pokes through the top of the world.
+        return Math.Clamp(voxels, 1f, VoxelConstants.WorldHeightVoxels - 2f);
+    }
+
+    private float BaseTerrainHeight(float mx, float mz, float cell, out float dx, out float dz)
+    {
         int octaves = Noise.OctavesForCell(
             VoxelConstants.TerrainOctaves,
             VoxelConstants.TerrainWavelengthMeters,
@@ -300,9 +325,9 @@ public sealed class TerrainGenerator
         float wu = mx / VoxelConstants.DomainWarpWavelengthMeters;
         float wv = mz / VoxelConstants.DomainWarpWavelengthMeters;
 
-        float dx = _warpX.Fbm2D(wu, wv, warpOctaves,
+        dx = _warpX.Fbm2D(wu, wv, warpOctaves,
             VoxelConstants.TerrainLacunarity, VoxelConstants.TerrainGain) * VoxelConstants.DomainWarpMeters;
-        float dz = _warpZ.Fbm2D(wu, wv, warpOctaves,
+        dz = _warpZ.Fbm2D(wu, wv, warpOctaves,
             VoxelConstants.TerrainLacunarity, VoxelConstants.TerrainGain) * VoxelConstants.DomainWarpMeters;
 
         float h = _height.Fbm2D(
@@ -312,10 +337,6 @@ public sealed class TerrainGenerator
             VoxelConstants.TerrainLacunarity,
             VoxelConstants.TerrainGain);
 
-        float voxels = VoxelConstants.TerrainBaseVoxels + h * VoxelConstants.TerrainAmplitudeVoxels;
-
-        // Leave a voxel of floor and a voxel of sky, so no column is ever bottomless
-        // or pokes through the top of the world.
-        return Math.Clamp(voxels, 1f, VoxelConstants.WorldHeightVoxels - 2f);
+        return VoxelConstants.TerrainBaseVoxels + h * VoxelConstants.TerrainAmplitudeVoxels;
     }
 }

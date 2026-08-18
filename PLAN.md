@@ -121,6 +121,12 @@ OverhangWavelengthMeters = 24f
 OverhangVerticalWavelengthMeters = 6f
 OverhangOctaves        = 2
 OverhangStrength       = 1.7f     // clamp back to [-1,1], so the band stays sound
+TerrainFeatureCellMeters = 96f    // sparse hash-jittered placement grid
+TerrainFeatureJitterMeters = 8f   // hides the placement cells without overlap
+TerrainFeatureRadiusMinMeters = 20f
+TerrainFeatureRadiusMaxMeters = 32f
+TerrainFeatureAmplitudeMinVoxels = 40f   // 10 m localized relief
+TerrainFeatureAmplitudeMaxVoxels = 80f   // 20 m localized relief
 
 // 5.3 - water
 WaterAlpha             = 0.55f
@@ -356,7 +362,9 @@ Keep clouds **opaque** for now. A translucent blocky mesh at altitude sorts per
 object against the terrain and against itself, and transparency is a fight phase
 5.3 already has to have. No cloud shadows either: at `CloudAltitudeMeters` the
 shadow frustum would have to cover roughly twice the view distance, spending the
-shadow map on sky to get a soft grey band on the ground.
+shadow map on sky to get a soft grey band on the ground. The cloud material also
+disables environment fog: the depth mist is there to hide the finite ground ring,
+not to rise through and erase sky geometry at 144 m.
 
 **The sun and the moon are cubes**, not the sky shader's round disc — everything
 else in this world is a cube. Real geometry parked a fixed distance along the
@@ -456,6 +464,16 @@ surface and that fraction was measured.
 > radius so a cancelled request cannot leave a permanent interior hole, active
 > worker jobs participate in the settle condition, and depth fog hides the finite
 > 64 m outer edge until section 6's LOD rings are built.
+>
+> A post-5.2 terrain-shaping pass adds sparse, deterministic plateaus, basins,
+> ridges and terraced shelves. Each feature has compact hash-jittered support, so
+> it creates a recognizable local landform instead of changing the whole world
+> with another noise octave. Plateaus, basins and terraces blend toward a local
+> height anchor to form real shelves; ridges follow the underlying range. The
+> existing cave and overhang fields then cut these larger masses. The classifier's
+> six-voxel slope margin remains green, while the walkability census deliberately
+> permits a 0.416% tail above the player's step allowance—cliffs are terrain, not
+> a movement-system failure.
 
 The first phase where the world stops being a heightfield, and therefore the
 first phase that can undo phase 3's economics. Phase 3 is cheap because
