@@ -42,6 +42,44 @@ public class PlayerMotionTests
     }
 
     [Fact]
+    public void WaterDampsAFallIntoPositiveBuoyancy()
+    {
+        float velocity = -VoxelConstants.TerminalVelocity;
+        for (int i = 0; i < 600; i++)
+        {
+            velocity = PlayerMotion.SwimVertical(velocity, swimUp: false, eyeSubmerged: true, Dt);
+        }
+
+        Assert.Equal(VoxelConstants.BuoyancySpeed * 0.35f, velocity, 4);
+    }
+
+    [Fact]
+    public void JumpBecomesSwimUpWithoutExceedingItsSpeed()
+    {
+        float velocity = 0f;
+        for (int i = 0; i < 120; i++)
+        {
+            velocity = PlayerMotion.SwimVertical(velocity, swimUp: true, eyeSubmerged: true, Dt);
+            Assert.True(velocity <= VoxelConstants.BuoyancySpeed + 1e-5f);
+        }
+
+        Assert.Equal(VoxelConstants.BuoyancySpeed, velocity, 4);
+    }
+
+    [Fact]
+    public void BuoyancySettlesAtTheSurfaceOnceTheEyesClearWater()
+    {
+        float velocity = VoxelConstants.BuoyancySpeed;
+        for (int i = 0; i < 120; i++)
+        {
+            velocity = PlayerMotion.SwimVertical(
+                velocity, swimUp: false, eyeSubmerged: false, Dt);
+        }
+
+        Assert.Equal(0f, velocity);
+    }
+
+    [Fact]
     public void AcceleratesToTheTargetSpeedAndStopsThere()
     {
         (float x, float z) = Settle(1f, 0f, VoxelConstants.SprintSpeed, onFloor: true);

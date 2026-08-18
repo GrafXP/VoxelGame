@@ -96,8 +96,10 @@ public sealed class TerrainGenerator
         }
 
         int band = VoxelConstants.OverhangBandVoxels;
+        int seaLevel = VoxelConstants.SeaLevelVoxels >> key.Lod;
         ChunkFill heightFill = column.Classify(key.Y, band, cavePossible: false);
         if (heightFill == ChunkFill.Air) return new Chunk(key, VoxelType.Air);
+        if (heightFill == ChunkFill.Water) return new Chunk(key, VoxelType.Water);
 
         int bottom = Coords.ChunkToWorldAxis(key.Y);
         int top = bottom + Size - 1;
@@ -127,7 +129,6 @@ public sealed class TerrainGenerator
             : null;
 
         var chunk = new Chunk(key, VoxelType.Air);
-        int seaLevel = VoxelConstants.SeaLevelVoxels >> key.Lod;
         int beach = VoxelConstants.BeachHeightVoxels >> key.Lod;
 
         for (int lz = 0; lz < Size; lz++)
@@ -172,6 +173,16 @@ public sealed class TerrainGenerator
                     : VoxelType.Stone;
                 chunk.Set(lx, y - bottom, lz, material);
             }
+
+            // Water is defined against the authoritative heightmap, not against
+            // carved air. That keeps every cave below the primary surface dry
+            // without a flood fill or fluid simulation.
+            int waterBottom = Math.Max(bottom, surface + 1);
+            int waterTop = Math.Min(top, seaLevel);
+            for (int y = waterBottom; y <= waterTop; y++)
+            {
+                chunk.Set(lx, y - bottom, lz, VoxelType.Water);
+            }
         }
 
         // A chunk the classifier called Mixed can still come out uniform when the
@@ -187,6 +198,7 @@ public sealed class TerrainGenerator
         {
             case ChunkFill.Air: return new Chunk(key, VoxelType.Air);
             case ChunkFill.Stone: return new Chunk(key, VoxelType.Stone);
+            case ChunkFill.Water: return new Chunk(key, VoxelType.Water);
         }
 
         var chunk = new Chunk(key, VoxelType.Air);
@@ -203,6 +215,13 @@ public sealed class TerrainGenerator
             for (int ly = 0; ly <= topLocal; ly++)
             {
                 chunk.Set(lx, ly, lz, Material(bottom + ly, surface, surface, seaLevel, beach));
+            }
+
+            int waterBottom = Math.Max(0, surface + 1 - bottom);
+            int waterTop = Math.Min(Size - 1, seaLevel - bottom);
+            for (int ly = waterBottom; ly <= waterTop; ly++)
+            {
+                chunk.Set(lx, ly, lz, VoxelType.Water);
             }
         }
 

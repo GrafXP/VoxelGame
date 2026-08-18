@@ -21,6 +21,25 @@ public static class PlayerMotion
     public static float JumpVelocity(float gravity, float height) => MathF.Sqrt(2f * gravity * height);
 
     /// <summary>
+    /// Water replaces falling with a damped approach toward positive buoyancy.
+    /// Holding jump raises that target to the full swim-up speed; without input a
+    /// smaller positive target carries the player toward the surface instead of
+    /// leaving them neutrally suspended wherever the key was released.
+    /// </summary>
+    public static float SwimVertical(float velocityY, bool swimUp, bool eyeSubmerged, float dt)
+    {
+        // Exponential drag is frame-rate independent. Reusing the gravity scale
+        // as one-second velocity retention makes a fast fall lose 75% of its
+        // speed in the first second instead of sinking for ten seconds before
+        // the small buoyancy acceleration can reverse it.
+        velocityY *= MathF.Pow(VoxelConstants.WaterGravityScale, dt);
+        float target = VoxelConstants.BuoyancySpeed
+            * (swimUp ? 1f : eyeSubmerged ? 0.35f : 0f);
+        float step = VoxelConstants.PlayerGravity * VoxelConstants.WaterGravityScale * dt;
+        return MoveToward(velocityY, target, step);
+    }
+
+    /// <summary>
     /// Advances the horizontal velocity one step toward the requested direction.
     ///
     /// <paramref name="wishX"/>/<paramref name="wishZ"/> is a direction, not a
@@ -68,5 +87,12 @@ public static class PlayerMotion
 
         float t = step / distance;
         return (vx + dx * t, vz + dz * t);
+    }
+
+    private static float MoveToward(float value, float target, float step)
+    {
+        float delta = target - value;
+        if (MathF.Abs(delta) <= step) return target;
+        return value + MathF.CopySign(step, delta);
     }
 }

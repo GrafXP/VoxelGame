@@ -85,7 +85,7 @@ public class TerrainWalkabilityTests(ITestOutputHelper output)
                 chunks[key] = chunk;
             }
 
-            if (chunk.Get(lx, Coords.WorldToLocalAxis(y), lz).IsSolid()) return y;
+            if (chunk.Get(lx, Coords.WorldToLocalAxis(y), lz).IsCollidable()) return y;
         }
 
         throw new Xunit.Sdk.XunitException($"no bounded surface at ({wx}, {wz})");

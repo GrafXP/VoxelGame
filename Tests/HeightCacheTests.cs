@@ -71,25 +71,25 @@ public class HeightCacheTests
     }
 
     [Fact]
-    public void ChunksEntirelyAboveTheSurfaceAreAir()
+    public void ChunksAboveSubmergedTerrainAreWaterUntilTheyClearSeaLevel()
     {
         // Surface at 100, so chunk 3 spans voxels 96..127 and straddles it while
-        // chunk 4 starts at 128 and is clear sky.
+        // chunk 4 starts at 128 and is entirely below the water line.
         HeightCache cache = Flat(100);
 
         Assert.Equal(ChunkFill.Mixed, cache.Classify(3));
-        Assert.Equal(ChunkFill.Air, cache.Classify(4));
+        Assert.Equal(ChunkFill.Water, cache.Classify(4));
         Assert.Equal(ChunkFill.Air, cache.Classify(15));
     }
 
     [Fact]
-    public void TheChunkStartingOneVoxelAboveTheSurfaceIsAir()
+    public void TheChunkStartingOneVoxelAboveASubmergedSurfaceIsWater()
     {
         // Surface exactly at a chunk boundary minus one: chunk 3 ends at 95.
         HeightCache cache = Flat(95);
 
         Assert.Equal(ChunkFill.Mixed, cache.Classify(2));
-        Assert.Equal(ChunkFill.Air, cache.Classify(3));
+        Assert.Equal(ChunkFill.Water, cache.Classify(3));
     }
 
     [Fact]
@@ -160,7 +160,7 @@ public class HeightCacheTests
 
         // Chunk 3 begins above the heightmap but still intersects a possible bulge.
         Assert.Equal(ChunkFill.Mixed, cache.Classify(3, band, cavePossible: false));
-        Assert.Equal(ChunkFill.Air, cache.Classify(4, band, cavePossible: false));
+        Assert.Equal(ChunkFill.Water, cache.Classify(4, band, cavePossible: false));
 
         // A chunk must clear both the overhang band and soil depth before it is
         // safe to collapse to uniform stone.
@@ -175,5 +175,15 @@ public class HeightCacheTests
 
         Assert.Equal(ChunkFill.Stone, cache.Classify(1, 12, cavePossible: false));
         Assert.Equal(ChunkFill.Mixed, cache.Classify(1, 12, cavePossible: true));
+    }
+
+    [Fact]
+    public void WaterSurfaceStraddlesAChunkAtEveryPlannedLod()
+    {
+        for (int lod = 0; lod < 4; lod++)
+        {
+            int sea = VoxelConstants.SeaLevelVoxels >> lod;
+            Assert.NotEqual(Size - 1, Coords.FloorMod(sea, Size));
+        }
     }
 }

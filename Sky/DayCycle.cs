@@ -47,6 +47,7 @@ public partial class DayCycle : Node
     private static readonly Color SunNoonColor = new(1.00f, 0.97f, 0.90f);
     private static readonly Color SunHorizonColor = new(1.00f, 0.60f, 0.32f);
     private static readonly Color MoonColor = new(0.62f, 0.72f, 1.00f);
+    private static readonly Color UnderwaterFogColor = new(0.035f, 0.16f, 0.22f);
 
     private readonly Weather _weather = new();
 
@@ -60,6 +61,7 @@ public partial class DayCycle : Node
 
     private double _elapsed;
     private float? _forcedWetness;
+    private bool _underwater;
 
     /// <summary>Time of day: 0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset.</summary>
     public float Phase { get; set; } = VoxelConstants.DayStartPhase;
@@ -162,6 +164,14 @@ public partial class DayCycle : Node
         Apply();
     }
 
+    /// <summary>Switches the shared environment between atmospheric and underwater fog.</summary>
+    public void SetUnderwater(bool underwater)
+    {
+        if (_underwater == underwater) return;
+        _underwater = underwater;
+        Apply();
+    }
+
     private void Configure()
     {
         // The mesher bakes AO into vertex colors and the palette is deliberately
@@ -255,9 +265,20 @@ public partial class DayCycle : Node
         // dissolves into haze at 40 m instead of silhouetting against the sky. The
         // factor reaches 1 in daylight. Distance is handled separately below by
         // depth fog, which must hide LOD0's finite outer edge.
-        _environment.FogLightColor = horizon * (0.4f + 0.6f * skyLight);
-        _environment.FogDepthBegin = Weather.FogDepthBegin(Wetness);
-        _environment.FogDepthEnd = Weather.FogDepthEnd(Wetness);
+        if (_underwater)
+        {
+            _environment.FogMode = Godot.Environment.FogModeEnum.Exponential;
+            _environment.FogDensity = VoxelConstants.UnderwaterFogDensity;
+            _environment.FogLightColor = UnderwaterFogColor * (0.35f + 0.65f * skyLight);
+        }
+        else
+        {
+            _environment.FogMode = Godot.Environment.FogModeEnum.Depth;
+            _environment.FogDensity = VoxelConstants.FogMaxDensity;
+            _environment.FogLightColor = horizon * (0.4f + 0.6f * skyLight);
+            _environment.FogDepthBegin = Weather.FogDepthBegin(Wetness);
+            _environment.FogDepthEnd = Weather.FogDepthEnd(Wetness);
+        }
     }
 
     /// <summary>

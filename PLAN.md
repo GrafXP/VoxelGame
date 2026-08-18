@@ -570,6 +570,22 @@ hole in a hillside at distance.
 
 ### Phase 5.3 — Water
 
+> **Built.** Water is the sixth generated voxel material and its behavior is
+> separated into opaque, collidable and fluid flags. Fully submerged open chunks
+> collapse to uniform water; mixed chunks fill strictly above the heightmap through
+> sea level, leaving caves dry. The seed census measures 15.6% open water and
+> 1,263 shoreline probes. One padded snapshot feeds opaque and fluid greedy passes;
+> AO remains opaque-only and buried fluid faces are suppressed. Rendered chunks
+> carry separate opaque and double-sided, depth-writing transparent children, but
+> collision retains only opaque triangles. `ChunkManager.VoxelAt` drives blue
+> underwater fog and the player's drag, buoyancy, 3 m/s swim state and swim-up.
+> Water is already generated in every LOD's own units, and the sea surface is
+> asserted to straddle a mixed chunk at all four planned levels, so phase 6 needs
+> neither an LOD0 cutoff nor a fallback ocean plane. Above/below-water renders are
+> green. The single requested 20 s water-to-shore walkthrough held 6.9 ms
+> steady-state p99, zero stalls and zero sink; it found that the rising seabed also
+> needs the normal checked low-step probe, which now applies while submerged.
+
 **Water is a voxel type, not a plane.** A single global quad at sea level is
 twenty minutes of work and is genuinely the right answer for an ocean — but it
 can never hold a lake in a hollow, a pool on a plateau, or a flooded cave mouth,

@@ -6,7 +6,7 @@ namespace VoxelGame;
 /// Voxel storage for one chunk, using the nullable-array-plus-uniform-value
 /// layout from PLAN.md section 2.
 ///
-/// Most chunks in a view volume are pure air or pure stone. Those cost one byte
+/// Most chunks in a view volume are pure air, stone, or water. Those cost one byte
 /// here instead of 32 KB, and — more importantly than the memory — a uniform
 /// chunk has no surface, so it skips snapshotting, meshing, upload and collision
 /// entirely. The array is materialized lazily on the first write that actually
@@ -35,10 +35,10 @@ public sealed class Chunk
     public bool IsEmpty => _voxels is null && _uniform == VoxelType.Air;
 
     /// <summary>
-    /// Uniform solid — fully enclosed, so the mesher would emit zero faces for it
+    /// Uniform opaque terrain — fully enclosed, so the mesher would emit zero faces for it
     /// anyway. Worth short-circuiting before ever building a snapshot.
     /// </summary>
-    public bool IsSolidUniform => _voxels is null && _uniform.IsSolid();
+    public bool IsOpaqueUniform => _voxels is null && _uniform.IsOpaque();
 
     /// <summary>Backing array, or null while uniform. Read-only view for the mesher.</summary>
     public ReadOnlySpan<byte> Raw => _voxels;

@@ -37,8 +37,12 @@ public sealed class PaddedSnapshot
     /// </summary>
     public VoxelType Get(int x, int y, int z) => (VoxelType)_data[PaddedIndex(x + 1, y + 1, z + 1)];
 
-    /// <summary>Solidity test in the center chunk's local coordinates. The mesher's hot path.</summary>
-    public bool IsSolid(int x, int y, int z) => _data[PaddedIndex(x + 1, y + 1, z + 1)] != 0;
+    /// <summary>Opaque-occluder test in center-local coordinates. The mesher's AO hot path.</summary>
+    public bool IsOpaque(int x, int y, int z) =>
+        ((VoxelType)_data[PaddedIndex(x + 1, y + 1, z + 1)]).IsOpaque();
+
+    public bool IsFluid(int x, int y, int z) =>
+        ((VoxelType)_data[PaddedIndex(x + 1, y + 1, z + 1)]).IsFluid();
 
     /// <summary>
     /// Copies the center chunk and whatever neighbors <paramref name="neighbors"/>

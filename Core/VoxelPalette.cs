@@ -28,6 +28,7 @@ public static class VoxelPalette
         new Color(0.60f, 0.56f, 0.40f), // Sand
 
         new Color(0.92f, 0.93f, 0.95f), // Cloud — lit normally, so it warms at sunset for free
+        new Color(0.16f, 0.43f, 0.62f), // Water — alpha lives on its separate material
     ];
 
     public static Color Of(VoxelType type) => Table[(int)type];

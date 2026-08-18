@@ -198,14 +198,15 @@ Target structure is in PLAN.md §7. Currently present:
 ```
 Core/
   VoxelConstants.cs    every tunable number — nothing hardcoded elsewhere
-  VoxelType.cs         enum + IsSolid  (engine-free)
+  VoxelType.cs         enum + opaque/collidable/fluid flags  (engine-free)
   VoxelPalette.cs      material colors  (needs Godot; split out to keep Core testable)
   Coords.cs            floor-safe world <-> chunk <-> local  (engine-free)
   ChunkKey.cs          (X, Y, Z, Lod)  (engine-free)
   Chunk.cs             nullable array + uniform value  (engine-free)
 Meshing/
   PaddedSnapshot.cs    34³ copy + 26-neighbor border  (engine-free)
-  GreedyMesher.cs      3 axis sweeps, AO in the merge key, unit-cube output
+  MeshPass.cs          opaque/fluid membership + boundary rules  (engine-free)
+  GreedyMesher.cs      shared opaque/fluid sweep, opaque-only AO
   MeshData.cs          plain arrays from the worker; ToArrayMesh() is main-thread
   NaiveMesher.cs       phase 1 mesher, kept only as the quad-count baseline
                        (nothing calls it any more; the number is in Phase status)
@@ -490,6 +491,32 @@ avoids the `.tscn` transform trap below.
   16.4 ms and zero frames over 33 ms. The one requested post-fix walkthrough held
   the same 6.9 ms steady-state p99 with zero stalls and 767 live mesh nodes, still
   inside the risk register's expected 600–1,100 range.
-- Next: **5.3** water, **5.4** biomes and
+- **Phase 5.3 — Water: done.** 186 tests green. `VoxelType` behavior is now an
+  explicit `IsOpaque` / `IsCollidable` / `IsFluid` flag table: terrain owns all
+  opaque collision, clouds are opaque but non-colliding, and water is fluid only.
+  `ChunkFill.Water` keeps wholly submerged open chunks uniform and allocation-free;
+  mixed chunks fill only `surfaceY < y <= SeaLevelVoxels`, so caves below the
+  authoritative heightmap remain dry. The measured seed has **15.6% open water**
+  and 1,263 shoreline probes in the 1,024-voxel-wide census. Water generation already
+  honors each chunk's LOD units, and a regression ensures the surface straddles a
+  mixed chunk at all four planned levels, so section 6 will not expose distant
+  seabed or need a separate ocean plane.
+  `GreedyMesher` runs opaque and fluid passes over one padded snapshot. Both read
+  AO from opaque voxels only; the fluid pass suppresses water faces against opaque
+  banks and lake beds. Each rendered chunk owns opaque and optional transparent
+  children, but only retained opaque triangles can enter collision. The water
+  material is double-sided, depth-writing, alpha 0.55, and drawn after terrain.
+  Above-water and underwater renders verify the flat translucent surface, visible
+  underside and blue exponential underwater fog. `ChunkManager.VoxelAt` now gives
+  the main thread the loaded-voxel lookup phase 6's DDA will reuse. Body and eye
+  submersion are intentionally separate: the body gets 3 m/s swimming, drag and
+  passive buoyancy while the eye alone switches fog; Space becomes swim-up.
+  The single requested 20 s water-to-shore walkthrough crossed the open-water
+  span with zero sink and held **6.9 ms steady-state p99 / zero stalls**, 607 live
+  chunk renders and flat memory. It then exposed the disabled low-step probe on a
+  rising seabed; the same fully checked land step probe now applies while swimming
+  near the bottom. Per the one-run workflow, that follow-up was build/unit verified
+  rather than hidden behind repeated walkthroughs.
+- Next: **5.4** biomes and
   plants, then phase 6 — world modification (DDA voxel raycast, brushes, dirty
   propagation to the neighbors whose padded snapshots just went stale).

@@ -5,7 +5,7 @@ namespace VoxelGame;
 /// <summary>What a whole chunk turned out to be, before any voxel is written.</summary>
 public enum ChunkFill
 {
-    /// <summary>Straddles the surface — the only kind that needs real voxels.</summary>
+    /// <summary>Straddles terrain or the water surface — the only kind that needs real voxels.</summary>
     Mixed = 0,
 
     /// <summary>Entirely above every surface in the column.</summary>
@@ -13,6 +13,9 @@ public enum ChunkFill
 
     /// <summary>Entirely below every surface in the column, deep enough to be past the soil.</summary>
     Stone,
+
+    /// <summary>Entirely above every surface and below the flat water line.</summary>
+    Water,
 }
 
 /// <summary>
@@ -23,8 +26,8 @@ public enum ChunkFill
 /// The min/max pair is what PLAN.md phase 3 marks [LOD-ready], and it is nearly
 /// free: the heightmap gets built per column regardless, and tracking two extra
 /// integers while filling it buys the underground skip immediately. A chunk
-/// entirely above the max or entirely below the min never generates a voxel,
-/// never allocates its 32 KB, and never reaches the mesher — which is what makes
+/// entirely above the max or entirely below the min usually returns a uniform
+/// chunk, never allocates its 32 KB, and never reaches the mesher — which is what makes
 /// a 128 m tall world cost about the same as a 16 m one.
 ///
 /// Heights are the world Y of the primary heightmap surface, in this level's voxel
@@ -105,8 +108,14 @@ public sealed class HeightCache
     {
         int bottom = Coords.ChunkToWorldAxis(chunkY);
         int top = bottom + Size - 1;
+        int seaLevel = VoxelConstants.SeaLevelVoxels >> Lod;
 
-        if (bottom > MaxSurfaceY + overhangBandVoxels) return ChunkFill.Air;
+        if (bottom > MaxSurfaceY + overhangBandVoxels)
+        {
+            if (bottom > seaLevel) return ChunkFill.Air;
+            if (top <= seaLevel) return ChunkFill.Water;
+            return ChunkFill.Mixed;
+        }
         if (!cavePossible
             && top <= MinSurfaceY - overhangBandVoxels - VoxelConstants.SoilDepthVoxels)
         {

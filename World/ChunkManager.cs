@@ -98,6 +98,7 @@ public partial class ChunkManager : Node3D
 
     private readonly Func<ChunkKey, Chunk?> _neighborLookup;
     private StandardMaterial3D _material = null!;
+    private StandardMaterial3D _waterMaterial = null!;
     private bool _focusValid;
 
     /// <summary>
@@ -146,6 +147,18 @@ public partial class ChunkManager : Node3D
             VertexColorUseAsAlbedo = true,
             Roughness = 1.0f,
             Metallic = 0.0f,
+        };
+
+        _waterMaterial = new StandardMaterial3D
+        {
+            VertexColorUseAsAlbedo = true,
+            AlbedoColor = new Color(1f, 1f, 1f, VoxelConstants.WaterAlpha),
+            Roughness = 0.18f,
+            Metallic = 0.0f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Always,
+            RenderPriority = 1,
         };
 
         for (int i = 0; i < VoxelConstants.WorkerThreads; i++)
@@ -232,6 +245,30 @@ public partial class ChunkManager : Node3D
         * VoxelConstants.VoxelSize;
 
     /// <summary>
+    /// Reads the loaded LOD0 voxel containing a world-space position. Missing or
+    /// above-world data reads as air; below the world reads as stone. Main-thread
+    /// callers use this for submersion now, and phase 6's DDA raycast will walk
+    /// the same lookup one voxel at a time.
+    /// </summary>
+    public VoxelType VoxelAt(Vector3 worldPosition)
+    {
+        int vx = Coords.WorldPosToVoxelAxis(worldPosition.X);
+        int vy = Coords.WorldPosToVoxelAxis(worldPosition.Y);
+        int vz = Coords.WorldPosToVoxelAxis(worldPosition.Z);
+
+        if (vy < 0) return VoxelType.Stone;
+        if (vy >= VoxelConstants.WorldHeightVoxels) return VoxelType.Air;
+
+        ChunkKey key = Coords.WorldToChunk(vx, vy, vz);
+        if (!_chunks.TryGetValue(key, out Chunk? chunk)) return VoxelType.Air;
+
+        return chunk.Get(
+            Coords.WorldToLocalAxis(vx),
+            Coords.WorldToLocalAxis(vy),
+            Coords.WorldToLocalAxis(vz));
+    }
+
+    /// <summary>
     /// Finds the first generated solid voxel at or below a world position and
     /// returns the Y of its top face. Unlike <see cref="SurfaceHeightMeters"/>,
     /// this follows actual caves and overhangs. It returns false as soon as the
@@ -264,7 +301,7 @@ public partial class ChunkManager : Node3D
             if (chunk!.Get(
                     Coords.WorldToLocalAxis(vx),
                     Coords.WorldToLocalAxis(vy),
-                    Coords.WorldToLocalAxis(vz)).IsSolid())
+                    Coords.WorldToLocalAxis(vz)).IsCollidable())
             {
                 top = (vy + 1) * VoxelConstants.VoxelSize;
                 return true;
@@ -393,12 +430,9 @@ public partial class ChunkManager : Node3D
         }
 
         (float ox, float oy, float oz) = key.OriginMeters;
-        var node = new MeshInstance3D
+        var node = new Node3D
         {
             Name = $"C{key.X}_{key.Y}_{key.Z}",
-            Mesh = result.Data.ToArrayMesh(),
-            MaterialOverride = _material,
-
             // The mesher emits unit-cube coordinates; world scale lands here and
             // nowhere else, so this same line serves every LOD level later.
             Transform = new Transform3D(
@@ -406,11 +440,35 @@ public partial class ChunkManager : Node3D
                 new Vector3(ox, oy, oz)),
         };
 
+        if (result.Opaque is not null)
+        {
+            node.AddChild(new MeshInstance3D
+            {
+                Name = "Opaque",
+                Mesh = result.Opaque.ToArrayMesh(),
+                MaterialOverride = _material,
+            });
+        }
+
+        if (result.Fluid is not null)
+        {
+            node.AddChild(new MeshInstance3D
+            {
+                Name = "Water",
+                Mesh = result.Fluid.ToArrayMesh(),
+                MaterialOverride = _waterMaterial,
+            });
+        }
+
         AddChild(node);
-        _rendered[key] = new ChunkRender(node, result.Data.Vertices, result.Data.Indices);
+        _rendered[key] = new ChunkRender(
+            node,
+            result.Opaque?.Vertices ?? [],
+            result.Opaque?.Indices ?? []);
         TotalUploads++;
 
-        if (_colliderFocusValid
+        if (result.Opaque is not null
+            && _colliderFocusValid
             && CollisionRing.ShouldBuild(key, _colliderFocus.X, _colliderFocus.Y, _colliderFocus.Z))
         {
             _missingColliders.Add(key);
@@ -450,7 +508,8 @@ public partial class ChunkManager : Node3D
                 continue;
             }
 
-            if (CollisionRing.ShouldBuild(key, focus.X, focus.Y, focus.Z))
+            if (render.HasCollisionGeometry
+                && CollisionRing.ShouldBuild(key, focus.X, focus.Y, focus.Z))
             {
                 _colliderScratch.Add(key);
             }
@@ -657,13 +716,14 @@ public partial class ChunkManager : Node3D
         // both sides. Once built, meshing touches nothing else — no locks, no
         // neighbor lookups, nothing that can change underfoot.
         PaddedSnapshot snapshot = PaddedSnapshot.Build(chunk, _neighborLookup);
-        MeshData? data = GreedyMesher.Build(snapshot);
+        MeshData? opaque = GreedyMesher.Build(snapshot, MeshPass.Opaque);
+        MeshData? fluid = GreedyMesher.Build(snapshot, MeshPass.Fluid);
 
         // Null means a chunk with voxels but no visible surface — fully enclosed
         // by solid neighbors. Nothing to upload and nothing to record.
-        if (data is null) return;
+        if (opaque is null && fluid is null) return;
 
-        _results.Push(new MeshResult(key, data), MeshPriority(key));
+        _results.Push(new MeshResult(key, opaque, fluid), MeshPriority(key));
     }
 
     /// <summary>
@@ -740,7 +800,7 @@ public partial class ChunkManager : Node3D
 }
 
 /// <summary>A finished mesh waiting for its trip through the main thread.</summary>
-public readonly record struct MeshResult(ChunkKey Key, MeshData Data);
+public readonly record struct MeshResult(ChunkKey Key, MeshData? Opaque, MeshData? Fluid);
 
 /// <summary>
 /// One chunk's presence in the scene: the mesh node, the geometry it was built
@@ -752,14 +812,16 @@ public readonly record struct MeshResult(ChunkKey Key, MeshData Data);
 /// is most of the array bytes, so a loaded chunk carries about 50 KB here rather
 /// than 130 KB.
 /// </summary>
-internal sealed class ChunkRender(MeshInstance3D node, Vector3[] vertices, int[] indices)
+internal sealed class ChunkRender(Node3D node, Vector3[] vertices, int[] indices)
 {
-    public MeshInstance3D Node { get; } = node;
+    public Node3D Node { get; } = node;
 
     /// <summary>Mesher output in unit-cube coordinates; scale is applied per level.</summary>
     public Vector3[] Vertices { get; } = vertices;
 
     public int[] Indices { get; } = indices;
+
+    public bool HasCollisionGeometry => Indices.Length > 0;
 
     /// <summary>Null until this chunk enters the collision radius.</summary>
     public StaticBody3D? Body { get; set; }

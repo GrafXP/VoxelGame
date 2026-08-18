@@ -19,10 +19,39 @@ public enum VoxelType : byte
     /// writing a second one.
     /// </summary>
     Cloud = 5,
+
+    /// <summary>Non-colliding translucent fluid generated above submerged terrain.</summary>
+    Water = 6,
+}
+
+[System.Flags]
+public enum VoxelProperties : byte
+{
+    None = 0,
+    Opaque = 1 << 0,
+    Collidable = 1 << 1,
+    Fluid = 1 << 2,
 }
 
 public static class VoxelTypeExtensions
 {
-    /// <summary>Solid voxels occlude their neighbors and emit faces. Only Air does not.</summary>
-    public static bool IsSolid(this VoxelType type) => type != VoxelType.Air;
+    private static readonly VoxelProperties[] Properties =
+    [
+        VoxelProperties.None,                                      // Air
+        VoxelProperties.Opaque | VoxelProperties.Collidable,       // Stone
+        VoxelProperties.Opaque | VoxelProperties.Collidable,       // Dirt
+        VoxelProperties.Opaque | VoxelProperties.Collidable,       // Grass
+        VoxelProperties.Opaque | VoxelProperties.Collidable,       // Sand
+        VoxelProperties.Opaque,                                    // Cloud
+        VoxelProperties.Fluid,                                     // Water
+    ];
+
+    public static bool IsOpaque(this VoxelType type) =>
+        (Properties[(int)type] & VoxelProperties.Opaque) != 0;
+
+    public static bool IsCollidable(this VoxelType type) =>
+        (Properties[(int)type] & VoxelProperties.Collidable) != 0;
+
+    public static bool IsFluid(this VoxelType type) =>
+        (Properties[(int)type] & VoxelProperties.Fluid) != 0;
 }

@@ -68,6 +68,7 @@ public partial class PlayerController : CharacterBody3D
     private float _pitch;
 
     private bool _active;
+    private bool _submerged;
     private float _coyote;
 
     // A step in progress: the body walks this line over a few ticks instead of
@@ -95,6 +96,9 @@ public partial class PlayerController : CharacterBody3D
 
     /// <summary>False while waiting for terrain to load under the spawn point.</summary>
     public bool Active => _active;
+
+    /// <summary>Whether the capsule's center voxel was water on the latest physics tick.</summary>
+    public bool Submerged => _submerged;
 
     /// <summary>Ticks where something was in the way of the next step of movement.</summary>
     public long BlockedTicks { get; private set; }
@@ -226,6 +230,7 @@ public partial class PlayerController : CharacterBody3D
         _spawnZ = z;
         _spawnWait = 0.0;
         _active = false;
+        _submerged = false;
 
         Velocity = Vector3.Zero;
         float clearOverhang = VoxelConstants.OverhangBandVoxels * VoxelConstants.VoxelSize;
@@ -298,7 +303,14 @@ public partial class PlayerController : CharacterBody3D
 
     private void Move(PlayerIntent intent, float dt)
     {
-        float target = intent.Sprint ? VoxelConstants.SprintSpeed : VoxelConstants.WalkSpeed;
+        bool eyeSubmerged = _world.VoxelAt(_camera.GlobalPosition).IsFluid();
+        bool submerged = _world.VoxelAt(
+            GlobalPosition + Vector3.Up * (VoxelConstants.PlayerHeightMeters * 0.5f)).IsFluid();
+        _submerged = submerged;
+        float target = submerged
+            ? VoxelConstants.SwimSpeed
+            : intent.Sprint ? VoxelConstants.SprintSpeed : VoxelConstants.WalkSpeed;
+        FloorSnapLength = submerged ? 0f : VoxelConstants.StepHeightMeters;
 
         // A step already in progress owns the body until it finishes, which takes
         // about three ticks — unless the player jumps, which has to be allowed to
@@ -327,18 +339,24 @@ public partial class PlayerController : CharacterBody3D
 
         bool onFloor = IsOnFloor();
 
-        _coyote = onFloor ? VoxelConstants.CoyoteSeconds : Mathf.Max(0f, _coyote - dt);
+        _coyote = submerged
+            ? 0f
+            : onFloor ? VoxelConstants.CoyoteSeconds : Mathf.Max(0f, _coyote - dt);
 
         // Steering authority follows the coyote window, not the floor flag.
         // Running over broken ground leaves the floor constantly, and dropping to
         // air control every time makes it feel like skating.
         (float vx, float vz) = PlayerMotion.Accelerate(
-            Velocity.X, Velocity.Z, wish.X, wish.Z, target, _coyote > 0f, dt);
+            Velocity.X, Velocity.Z, wish.X, wish.Z, target, submerged || _coyote > 0f, dt);
 
         float vy = Velocity.Y;
         bool jumped = false;
 
-        if (intent.Jump && _coyote > 0f)
+        if (submerged)
+        {
+            vy = PlayerMotion.SwimVertical(vy, intent.Jump, eyeSubmerged, dt);
+        }
+        else if (intent.Jump && _coyote > 0f)
         {
             vy = PlayerMotion.JumpVelocity(VoxelConstants.PlayerGravity, VoxelConstants.JumpHeightMeters);
             jumped = true;
@@ -364,7 +382,12 @@ public partial class PlayerController : CharacterBody3D
         // the obstacle stops registering at all — the player accelerates from rest
         // into the same wall forever. Measured as a dead stop lasting a full
         // second on a staircase every walker should have climbed.
-        if (!jumped && onFloor && TryFindStep(wish * target * dt, out Vector3 destination))
+        // The same low-step probe matters on a lake bed: buoyancy can hold the
+        // capsule a few centimeters off the floor, so submerged counts as enough
+        // contact to inspect a wall. The full up/forward/down probe still rejects
+        // cliffs and gaps exactly as it does on land.
+        if (!jumped && (onFloor || submerged)
+            && TryFindStep(wish * target * dt, out Vector3 destination))
         {
             BeginClimb(destination, target);
             AdvanceClimb(dt);

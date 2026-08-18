@@ -66,7 +66,7 @@ public static class NaiveMesher
         for (int x = 0; x < size; x++)
         {
             VoxelType voxel = chunk.Get(x, y, z);
-            if (!voxel.IsSolid()) continue;
+            if (!voxel.IsOpaque()) continue;
 
             Color color = VoxelPalette.Of(voxel);
             var origin = new Vector3(x, y, z);
@@ -77,7 +77,7 @@ public static class NaiveMesher
                 int ny = y + face.Ny;
                 int nz = z + face.Nz;
 
-                bool neighborSolid = Coords.InChunk(nx, ny, nz) && chunk.Get(nx, ny, nz).IsSolid();
+                bool neighborSolid = Coords.InChunk(nx, ny, nz) && chunk.Get(nx, ny, nz).IsOpaque();
                 if (neighborSolid) continue;
 
                 Emit(vertices, normals, colors, indices, origin, face, color);

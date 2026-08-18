@@ -200,7 +200,7 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
                      y--)
                 {
                     int cy = Coords.WorldToChunkAxis(y);
-                    bool solid = chunks[cy].Get(lx, Coords.WorldToLocalAxis(y), lz).IsSolid();
+                    bool solid = chunks[cy].Get(lx, Coords.WorldToLocalAxis(y), lz).IsOpaque();
                     if (solid && foundAirBelowTop)
                     {
                         undercutColumns++;
@@ -217,7 +217,7 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
                      y++)
                 {
                     int cy = Coords.WorldToChunkAxis(y);
-                    if (!chunks[cy].Get(lx, Coords.WorldToLocalAxis(y), lz).IsSolid())
+                    if (!chunks[cy].Get(lx, Coords.WorldToLocalAxis(y), lz).IsOpaque())
                     {
                         mouth = true;
                         break;
@@ -261,7 +261,7 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
         for (int y = 0; y < VoxelConstants.CaveFloorVoxels; y++)
         for (int x = 0; x < Size; x++)
         {
-            Assert.True(bottom.Get(x, y, z).IsSolid(), $"floor carved at ({x}, {y}, {z})");
+            Assert.True(bottom.Get(x, y, z).IsOpaque(), $"floor carved at ({x}, {y}, {z})");
         }
     }
 
@@ -306,10 +306,10 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
         bool IsAir(int wx, int y, int wz)
         {
             ChunkKey key = Coords.WorldToChunk(wx, y, wz);
-            return !chunks[key].Get(
+            return chunks[key].Get(
                 Coords.WorldToLocalAxis(wx),
                 Coords.WorldToLocalAxis(y),
-                Coords.WorldToLocalAxis(wz)).IsSolid();
+                Coords.WorldToLocalAxis(wz)) == VoxelType.Air;
         }
 
         VoxelType Voxel(int wx, int y, int wz)
@@ -352,6 +352,7 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
                     VoxelType.Grass => 'G',
                     VoxelType.Dirt => 'd',
                     VoxelType.Sand => 's',
+                    VoxelType.Water => '~',
                     _ => '#',
                 });
             }
@@ -476,7 +477,7 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
 
             if (y <= height - VoxelConstants.OverhangBandVoxels
                     - VoxelConstants.CaveCeilingVoxels
-                && Voxel(minX + x, y - 1, minZ + z).IsSolid())
+                && Voxel(minX + x, y - 1, minZ + z).IsOpaque())
             {
                 playerSized = true;
                 break;
@@ -513,7 +514,7 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
             for (int cy = 0; cy <= deepest; cy++)
             {
                 Chunk chunk = Gen.Generate(new ChunkKey(cx, cy, cz), column);
-                if (chunk.IsSolidUniform)
+                if (chunk.IsOpaqueUniform)
                 {
                     Assert.True(chunk.Raw.IsEmpty);
                     Assert.Equal(VoxelType.Stone, chunk.UniformValue);
@@ -588,7 +589,7 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
             for (int y = VoxelConstants.WorldHeightVoxels - 1; y >= 0; y--)
             {
                 VoxelType actual = VoxelAt(stack, lx, y, lz);
-                if (!actual.IsSolid())
+                if (!actual.IsOpaque())
                 {
                     inRun = false;
                     continue;
@@ -618,8 +619,8 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
     [Fact]
     public void SurfacesAtOrBelowTheWaterLineAreSand()
     {
-        // Beaches are the only reason the water line exists yet — nothing renders
-        // water until PLAN.md section 9.
+        // A surface exactly at the water line has no water voxel above it; lower
+        // terrain is filled through that line by the tests below.
         int[] heights = new int[VoxelConstants.ChunkSizeSquared];
         Array.Fill(heights, VoxelConstants.SeaLevelVoxels);
         var column = new HeightCache(0, 0, 0, heights);
@@ -634,11 +635,102 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
 
         int depth = 1;
         while (depth < VoxelConstants.SoilDepthVoxels
-               && VoxelAt(stack, 5, top - depth, 5).IsSolid())
+               && VoxelAt(stack, 5, top - depth, 5).IsOpaque())
         {
             Assert.Equal(VoxelType.Sand, VoxelAt(stack, 5, top - depth, 5));
             depth++;
         }
+    }
+
+    [Fact]
+    public void WaterFillsOnlyAboveTheHeightmapAndNeverFloodsCavesBelowIt()
+    {
+        int surface = VoxelConstants.SeaLevelVoxels - 20;
+        int[] heights = new int[VoxelConstants.ChunkSizeSquared];
+        Array.Fill(heights, surface);
+        var column = new HeightCache(0, 0, 0, heights);
+        Chunk[] stack = GenerateStack(column, 0, 0);
+
+        for (int lz = 0; lz < Size; lz += 5)
+        for (int lx = 0; lx < Size; lx += 5)
+        {
+            for (int y = surface + 1; y <= VoxelConstants.SeaLevelVoxels; y++)
+            {
+                Assert.Equal(VoxelType.Water, VoxelAt(stack, lx, y, lz));
+            }
+
+            for (int y = 0; y <= surface; y++)
+            {
+                Assert.NotEqual(VoxelType.Water, VoxelAt(stack, lx, y, lz));
+            }
+
+            Assert.Equal(VoxelType.Air,
+                VoxelAt(stack, lx, VoxelConstants.SeaLevelVoxels + 1, lz));
+        }
+    }
+
+    [Fact]
+    public void FullySubmergedOpenChunksCollapseToUniformWater()
+    {
+        int[] heights = new int[VoxelConstants.ChunkSizeSquared];
+        Array.Fill(heights, 40);
+        var column = new HeightCache(0, 0, 0, heights);
+
+        Chunk water = Gen.Generate(new ChunkKey(0, 4, 0), column);
+
+        Assert.True(water.IsUniform);
+        Assert.Equal(VoxelType.Water, water.UniformValue);
+        Assert.True(water.Raw.IsEmpty);
+        Assert.False(water.IsOpaqueUniform);
+    }
+
+    [Fact]
+    public void SeedContainsBothOpenWaterAndReachableShorelines()
+    {
+        const int step = 8;
+        int sampled = 0;
+        int submerged = 0;
+        int shoreline = 0;
+        (int X, int Z, int DistanceSquared) nearest = (0, 0, int.MaxValue);
+        (int X, int Z, int DistanceSquared) nearestShore = (0, 0, int.MaxValue);
+
+        for (int z = -512; z <= 512; z += step)
+        for (int x = -512; x <= 512; x += step)
+        {
+            int height = Gen.SurfaceY(x, z, 0);
+            sampled++;
+            if (height < VoxelConstants.SeaLevelVoxels - VoxelConstants.BeachHeightVoxels)
+            {
+                submerged++;
+                int distanceSquared = x * x + z * z;
+                if (distanceSquared < nearest.DistanceSquared) nearest = (x, z, distanceSquared);
+            }
+
+            if (Math.Abs(height - VoxelConstants.SeaLevelVoxels)
+                <= VoxelConstants.BeachHeightVoxels)
+            {
+                shoreline++;
+                int distanceSquared = x * x + z * z;
+                if (distanceSquared < nearestShore.DistanceSquared)
+                {
+                    nearestShore = (x, z, distanceSquared);
+                }
+            }
+        }
+
+        float waterFraction = submerged / (float)sampled;
+        output.WriteLine($"water coverage {waterFraction:P1}, shoreline probes {shoreline}, "
+                       + $"nearest open water ({nearest.X}, {nearest.Z}), "
+                       + $"nearest shore ({nearestShore.X}, {nearestShore.Z})");
+        output.WriteLine($"shore neighbors W/E/N/S: "
+                       + $"{Gen.SurfaceY(nearestShore.X - 32, nearestShore.Z, 0)}/"
+                       + $"{Gen.SurfaceY(nearestShore.X + 32, nearestShore.Z, 0)}/"
+                       + $"{Gen.SurfaceY(nearestShore.X, nearestShore.Z - 32, 0)}/"
+                       + $"{Gen.SurfaceY(nearestShore.X, nearestShore.Z + 32, 0)}");
+
+        Assert.InRange(waterFraction, 0.02f, 0.70f);
+        Assert.True(shoreline > sampled / 200, $"only {shoreline} shoreline probes in {sampled}");
+        Assert.True(nearest.DistanceSquared < int.MaxValue, "no open water coordinate was found");
     }
 
     [Fact]
@@ -738,7 +830,7 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
     }
 
     private static bool SolidAt(Chunk[] stack, int lx, int worldY, int lz) =>
-        VoxelAt(stack, lx, worldY, lz).IsSolid();
+        VoxelAt(stack, lx, worldY, lz).IsOpaque();
 
     private static int TopSolidY(Chunk[] stack, int lx, int lz)
     {

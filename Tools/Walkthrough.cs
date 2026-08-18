@@ -57,8 +57,10 @@ public partial class Walkthrough : Node
     private bool _started;
 
     private double _pathLength;
+    private double _idealDistance;
     private long _ticks;
     private long _onFloorTicks;
+    private long _submergedTicks;
     private int _jumps;
 
     private float _worstSink;
@@ -193,6 +195,10 @@ public partial class Walkthrough : Node
     private void Measure(Vector3 position, double delta)
     {
         _ticks++;
+        _idealDistance += (_player.Submerged
+            ? VoxelConstants.SwimSpeed
+            : VoxelConstants.SprintSpeed) * delta;
+        if (_player.Submerged) _submergedTicks++;
 
         float ground = GroundBelow(position);
         float sink = ground - position.Y;
@@ -253,7 +259,8 @@ public partial class Walkthrough : Node
     {
         GD.Print("");
         GD.Print("=== walkthrough ===");
-        GD.Print($"  drive    : sprint {VoxelConstants.SprintSpeed} m/s for {_walked:F1} s, "
+        GD.Print($"  drive    : forward for {_walked:F1} s at land {VoxelConstants.SprintSpeed} "
+               + $"/ water {VoxelConstants.SwimSpeed} m/s, "
                + $"{_jumps} jumps, {_ticks} physics ticks");
 
         if (!_started)
@@ -263,7 +270,7 @@ public partial class Walkthrough : Node
             return;
         }
 
-        double ideal = _walked * VoxelConstants.SprintSpeed;
+        double ideal = _idealDistance;
         Vector3 end = _player.GlobalPosition;
         double displacement = new Vector2(end.X - _start.X, end.Z - _start.Z).Length();
 
@@ -278,10 +285,11 @@ public partial class Walkthrough : Node
                + $"{_sunkTicks} ticks past {SinkLimit:F3} m, lowest feet {_lowestFeet:F2} m");
         GD.Print($"  footing  : on floor {100.0 * _onFloorTicks / Math.Max(_ticks, 1):F1}% of ticks, "
                + $"{_airborneEpisodes} airborne episodes, longest {_longestAirtime:F2} s");
+        GD.Print($"  water    : submerged {100.0 * _submergedTicks / Math.Max(_ticks, 1):F1}% of ticks");
         PrintSmoothness();
 
-        GD.Print($"  jumps    : {_jumps} asked for, {_player.JumpsMade} left the ground "
-               + $"({(_jumps == _player.JumpsMade ? "none swallowed" : $"{_jumps - _player.JumpsMade} swallowed")})");
+        GD.Print($"  jumps/up : {_jumps} inputs, {_player.JumpsMade} ground jumps; "
+               + "underwater inputs swim upward instead");
 
         _stats.Print(_elapsed);
 

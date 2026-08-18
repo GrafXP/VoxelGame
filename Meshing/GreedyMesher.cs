@@ -28,10 +28,12 @@ public static class GreedyMesher
     private static readonly float[] AoShade = [0.30f, 0.52f, 0.75f, 1.00f];
 
     /// <summary>
-    /// Extracts the surface, or returns null if there is none. Reads nothing but
+    /// Extracts one material-class surface, or returns null if there is none. The
+    /// opaque and fluid passes share the sweep and merge code; only membership
+    /// and the fluid-to-terrain face suppression differ. Reads nothing but
     /// <paramref name="snapshot"/>, so this is safe on a worker thread.
     /// </summary>
-    public static MeshData? Build(PaddedSnapshot snapshot)
+    public static MeshData? Build(PaddedSnapshot snapshot, MeshPass pass = MeshPass.Opaque)
     {
         var vertices = new List<Vector3>();
         var normals = new List<Vector3>();
@@ -62,7 +64,7 @@ public static class GreedyMesher
                 for (position[v] = 0; position[v] < Size; position[v]++)
                 for (position[u] = 0; position[u] < Size; position[u]++)
                 {
-                    mask[n++] = FaceKey(snapshot, position, step, d, u, v);
+                    mask[n++] = FaceKey(snapshot, position, step, d, u, v, pass);
                 }
 
                 position[d]++;
@@ -85,7 +87,14 @@ public static class GreedyMesher
     /// and the next one along <paramref name="d"/> carries a face, and packs
     /// everything that must match for two faces to merge into one int.
     /// </summary>
-    private static int FaceKey(PaddedSnapshot snapshot, int[] position, int[] step, int d, int u, int v)
+    private static int FaceKey(
+        PaddedSnapshot snapshot,
+        int[] position,
+        int[] step,
+        int d,
+        int u,
+        int v,
+        MeshPass pass)
     {
         VoxelType near = snapshot.Get(position[0], position[1], position[2]);
         VoxelType far = snapshot.Get(
@@ -93,8 +102,8 @@ public static class GreedyMesher
             position[1] + step[1],
             position[2] + step[2]);
 
-        bool nearSolid = near.IsSolid();
-        bool farSolid = far.IsSolid();
+        bool nearSolid = MeshPassRules.Contains(near, pass);
+        bool farSolid = MeshPassRules.Contains(far, pass);
 
         // Solid-to-solid and air-to-air are both invisible.
         if (nearSolid == farSolid) return 0;
@@ -106,6 +115,13 @@ public static class GreedyMesher
         if (solidAlongD < 0 || solidAlongD >= Size) return 0;
 
         VoxelType type = nearSolid ? near : far;
+        VoxelType outward = nearSolid ? far : near;
+
+        // Opaque geometry already supplies the boundary against a lake bed or
+        // bank. Emitting a second, transparent face there only spends triangles
+        // below the terrain and grows a dark overlapping sheet along shorelines.
+        if (!MeshPassRules.EmitsBoundary(type, outward, pass)) return 0;
+
         bool backface = !nearSolid;
 
         // AO is sampled in the plane one step out from the face, on the air side.
@@ -146,7 +162,7 @@ public static class GreedyMesher
     {
         if (axisA == 0) x += deltaA; else if (axisA == 1) y += deltaA; else z += deltaA;
         if (axisB == 0) x += deltaB; else if (axisB == 1) y += deltaB; else z += deltaB;
-        return snapshot.IsSolid(x, y, z);
+        return snapshot.IsOpaque(x, y, z);
     }
 
     /// <summary>

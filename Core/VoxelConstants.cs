@@ -58,8 +58,8 @@ public static class VoxelConstants
     /// <summary>Default world seed. Terrain is a pure function of this and world position.</summary>
     public const int WorldSeed = 20260817;
 
-    /// <summary>Water line, in LOD0 voxels — 52 m. No water surface is drawn yet
-    /// (PLAN.md section 9); for now it only decides where sand goes.
+    /// <summary>Water line, in LOD0 voxels — 52 m. Water occupies every voxel
+    /// above a lower heightmap surface through this index.
     ///
     /// Placed by measurement rather than by taste: at this line 14% of the world's
     /// columns come out sand, against the 17.8% phase 4 measured before the relief
@@ -253,6 +253,23 @@ public static class VoxelConstants
     /// </summary>
     public const int OverhangBandVoxels = 12;
 
+    // ---- Water (PLAN.md phase 5.3) ----
+
+    /// <summary>Surface opacity on the separate transparent water material.</summary>
+    public const float WaterAlpha = 0.55f;
+
+    /// <summary>Exponential fog density while the player's eye voxel is water.</summary>
+    public const float UnderwaterFogDensity = 0.06f;
+
+    /// <summary>Maximum horizontal movement speed while submerged.</summary>
+    public const float SwimSpeed = 3.0f;
+
+    /// <summary>Passive ascent speed and the speed reached while swimming upward.</summary>
+    public const float BuoyancySpeed = 2.0f;
+
+    /// <summary>Fraction of ordinary gravity used to approach the buoyant swim velocity.</summary>
+    public const float WaterGravityScale = 0.25f;
+
     // ---- The player (PLAN.md phase 5) ----
     //
     // Deliberately in meters rather than voxels. A person is 1.8 m tall whatever
@@ -314,10 +331,10 @@ public static class VoxelConstants
     ///
     /// Chosen against the measured terrain rather than copied from Minecraft's
     /// 0.6 m. <c>TerrainWalkabilityTests</c> histograms the rise a walker meets
-    /// over one probe length: with the raised relief 96.8% is within one voxel,
-    /// 99.85% within two, and 99.99% within three. A 0.8 m allowance handles the
-    /// ordinary terraced ground while deliberately leaving the rare 1 m cliff as
-    /// a real obstacle. The goal is reliable traversal of normal terrain, not a
+    /// over one probe length: with localized landforms 94.080% is within one
+    /// voxel, 98.807% within two, and 99.584% within three. A 0.8 m allowance handles the
+    /// ordinary terraced ground while deliberately leaving rare cliffs as real
+    /// obstacles. The goal is reliable traversal of normal terrain, not a
     /// guarantee that every mountain face can be walked straight up.
     /// </summary>
     public const float StepHeightMeters = 0.8f;

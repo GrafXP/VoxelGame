@@ -108,7 +108,7 @@ public partial class DebugHud : CanvasLayer
         {
             Vector3 velocity = _player.Velocity;
             _text.Append($"  |  vel {velocity.Length(),4:F1} m/s  ");
-            _text.Append(_player.IsOnFloor() ? "FLOOR" : "AIR");
+            _text.Append(_player.Submerged ? "WATER" : _player.IsOnFloor() ? "FLOOR" : "AIR");
             _text.Append('\n');
             _text.Append($"player  active {YesNo(_player.Active)}  steps {_player.StepsTaken}  ");
             _text.Append($"blocked {_player.BlockedTicks}  jumps {_player.JumpsMade}\n");

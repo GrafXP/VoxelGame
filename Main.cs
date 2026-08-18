@@ -24,7 +24,7 @@ public partial class Main : Node3D
 
     public override void _Ready()
     {
-        GD.Print("=== VoxelGame — phase 5.2 ===");
+        GD.Print("=== VoxelGame — phase 5.3 ===");
         GD.Print($"  Godot   : {Engine.GetVersionInfo()["string"]}");
         GD.Print($"  Runtime : {RuntimeInformation.FrameworkDescription}");
         GD.Print($"  Chunk   : {VoxelConstants.ChunkSize}^3 voxels @ "
@@ -101,6 +101,8 @@ public partial class Main : Node3D
     {
         if (_day is null) return;
 
+        Camera3D? camera = GetViewport().GetCamera3D();
+        _day.SetUnderwater(camera is not null && _world.VoxelAt(camera.GlobalPosition).IsFluid());
         _clouds?.SetWetness(_day.Wetness);
         _rain?.Update(_day.Wetness, SunPath.SkyLight(_day.Phase));
     }

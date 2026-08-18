@@ -183,6 +183,7 @@ public partial class Rain : Node3D
     private bool HasSkyAbove(Vector3 eye)
     {
         if (_world is null) return true;
-        return eye.Y >= _world.SurfaceHeightMeters(eye.X, eye.Z) - 0.5f;
+        return !_world.VoxelAt(eye).IsFluid()
+            && eye.Y >= _world.SurfaceHeightMeters(eye.X, eye.Z) - 0.5f;
     }
 }

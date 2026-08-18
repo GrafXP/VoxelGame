@@ -96,7 +96,7 @@ public class ChunkTests
         Assert.True(chunk.TryCollapse());
         Assert.True(chunk.IsUniform);
         Assert.Equal(VoxelType.Stone, chunk.UniformValue);
-        Assert.True(chunk.IsSolidUniform);
+        Assert.True(chunk.IsOpaqueUniform);
     }
 
     [Fact]
@@ -114,13 +114,27 @@ public class ChunkTests
     }
 
     [Fact]
-    public void SolidnessFollowsTheEnum()
+    public void VoxelBehaviorUsesIndependentPropertyFlags()
     {
-        Assert.False(VoxelType.Air.IsSolid());
-        Assert.True(VoxelType.Stone.IsSolid());
-        Assert.True(VoxelType.Dirt.IsSolid());
-        Assert.True(VoxelType.Grass.IsSolid());
-        Assert.True(VoxelType.Sand.IsSolid());
+        Assert.False(VoxelType.Air.IsOpaque());
+        Assert.False(VoxelType.Air.IsCollidable());
+        Assert.False(VoxelType.Air.IsFluid());
+
+        foreach (VoxelType terrain in new[]
+                 { VoxelType.Stone, VoxelType.Dirt, VoxelType.Grass, VoxelType.Sand })
+        {
+            Assert.True(terrain.IsOpaque());
+            Assert.True(terrain.IsCollidable());
+            Assert.False(terrain.IsFluid());
+        }
+
+        Assert.True(VoxelType.Cloud.IsOpaque());
+        Assert.False(VoxelType.Cloud.IsCollidable());
+        Assert.False(VoxelType.Cloud.IsFluid());
+
+        Assert.False(VoxelType.Water.IsOpaque());
+        Assert.False(VoxelType.Water.IsCollidable());
+        Assert.True(VoxelType.Water.IsFluid());
     }
 
     [Fact]
