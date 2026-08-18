@@ -22,6 +22,10 @@ public enum VoxelType : byte
 
     /// <summary>Non-colliding translucent fluid generated above submerged terrain.</summary>
     Water = 6,
+
+    Snow = 7,
+    Trunk = 8,
+    Leaves = 9,
 }
 
 [System.Flags]
@@ -44,6 +48,9 @@ public static class VoxelTypeExtensions
         VoxelProperties.Opaque | VoxelProperties.Collidable,       // Sand
         VoxelProperties.Opaque,                                    // Cloud
         VoxelProperties.Fluid,                                     // Water
+        VoxelProperties.Opaque | VoxelProperties.Collidable,       // Snow
+        VoxelProperties.Opaque | VoxelProperties.Collidable,       // Trunk
+        VoxelProperties.Opaque | VoxelProperties.Collidable,       // Leaves
     ];
 
     public static bool IsOpaque(this VoxelType type) =>

@@ -85,7 +85,11 @@ public class TerrainWalkabilityTests(ITestOutputHelper output)
                 chunks[key] = chunk;
             }
 
-            if (chunk.Get(lx, Coords.WorldToLocalAxis(y), lz).IsCollidable()) return y;
+            VoxelType type = chunk.Get(lx, Coords.WorldToLocalAxis(y), lz);
+            // This histogram chooses the player's step height from landform
+            // risers. Trees are intentionally solid obstacles to steer around,
+            // not evidence that the terrain itself became unwalkable.
+            if (type.IsCollidable() && type is not VoxelType.Trunk and not VoxelType.Leaves) return y;
         }
 
         throw new Xunit.Sdk.XunitException($"no bounded surface at ({wx}, {wz})");

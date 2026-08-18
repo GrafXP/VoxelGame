@@ -24,6 +24,7 @@ public sealed class PaddedSnapshot
     public const int VoxelCount = Size * Size * Size;
 
     private readonly byte[] _data = new byte[VoxelCount];
+    private readonly byte[] _tints = new byte[Size * Size];
 
     private PaddedSnapshot(ChunkKey key) => Key = key;
 
@@ -44,12 +45,17 @@ public sealed class PaddedSnapshot
     public bool IsFluid(int x, int y, int z) =>
         ((VoxelType)_data[PaddedIndex(x + 1, y + 1, z + 1)]).IsFluid();
 
+    public byte Tint(int x, int z) => _tints[(z + 1) * Size + x + 1];
+
     /// <summary>
     /// Copies the center chunk and whatever neighbors <paramref name="neighbors"/>
     /// returns. A missing neighbor reads as air, which is correct for an isolated
     /// chunk and for the edge of the loaded world.
     /// </summary>
-    public static PaddedSnapshot Build(Chunk center, Func<ChunkKey, Chunk?>? neighbors = null)
+    public static PaddedSnapshot Build(
+        Chunk center,
+        Func<ChunkKey, Chunk?>? neighbors = null,
+        Func<int, int, byte>? tintAt = null)
     {
         var snapshot = new PaddedSnapshot(center.Key);
 
@@ -69,6 +75,17 @@ public sealed class PaddedSnapshot
             if (source is not null)
             {
                 snapshot.CopyRegion(source, ox, oy, oz);
+            }
+        }
+
+        if (tintAt is not null)
+        {
+            int baseX = Coords.ChunkToWorldAxis(center.Key.X);
+            int baseZ = Coords.ChunkToWorldAxis(center.Key.Z);
+            for (int z = -1; z <= VoxelConstants.ChunkSize; z++)
+            for (int x = -1; x <= VoxelConstants.ChunkSize; x++)
+            {
+                snapshot._tints[(z + 1) * Size + x + 1] = tintAt(baseX + x, baseZ + z);
             }
         }
 

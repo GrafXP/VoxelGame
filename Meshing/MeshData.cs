@@ -11,12 +11,19 @@ namespace VoxelGame;
 /// engine calls behind them, so filling these arrays off-thread is safe. Creating
 /// the ArrayMesh is not — see <see cref="ToArrayMesh"/>.
 /// </summary>
-public sealed class MeshData(Vector3[] vertices, Vector3[] normals, Color[] colors, int[] indices, int quadCount)
+public sealed class MeshData(
+    Vector3[] vertices,
+    Vector3[] normals,
+    Color[] colors,
+    int[] indices,
+    int quadCount,
+    Vector2[]? uvs = null)
 {
     public Vector3[] Vertices { get; } = vertices;
     public Vector3[] Normals { get; } = normals;
     public Color[] Colors { get; } = colors;
     public int[] Indices { get; } = indices;
+    public Vector2[]? UVs { get; } = uvs;
 
     /// <summary>Quads before triangulation — the number worth comparing between meshers.</summary>
     public int QuadCount { get; } = quadCount;
@@ -31,6 +38,7 @@ public sealed class MeshData(Vector3[] vertices, Vector3[] normals, Color[] colo
         arrays[(int)Mesh.ArrayType.Vertex] = Vertices;
         arrays[(int)Mesh.ArrayType.Normal] = Normals;
         arrays[(int)Mesh.ArrayType.Color] = Colors;
+        if (UVs is not null) arrays[(int)Mesh.ArrayType.TexUV] = UVs;
         arrays[(int)Mesh.ArrayType.Index] = Indices;
 
         var mesh = new ArrayMesh();

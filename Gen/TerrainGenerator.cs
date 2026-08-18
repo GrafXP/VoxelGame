@@ -17,6 +17,8 @@ public sealed class TerrainGenerator
     private readonly Noise _height;
     private readonly Noise _warpX;
     private readonly Noise _warpZ;
+    private readonly BiomeTable _biomes;
+    private readonly PlantGenerator _plants;
     private readonly TerrainFeatures _features;
     private readonly CaveCarver _carver;
 
@@ -30,6 +32,8 @@ public sealed class TerrainGenerator
         _height = new Noise(seed);
         _warpX = new Noise(seed ^ 0x51ED2701);
         _warpZ = new Noise(seed ^ 0x2F1B3A55);
+        _biomes = new BiomeTable(seed);
+        _plants = new PlantGenerator(seed ^ unchecked((int)0xD1B54A35u));
         _features = new TerrainFeatures(seed ^ unchecked((int)0x9E3779B9u));
         _carver = new CaveCarver(seed);
     }
@@ -50,8 +54,19 @@ public sealed class TerrainGenerator
     public float GetHeight(int wx, int wz, int lod)
     {
         float cell = VoxelConstants.VoxelSize * (1 << lod);
-        return HeightInBaseVoxels(wx * cell, wz * cell, cell) / (1 << lod);
+        return HeightInBaseVoxels(wx * cell, wz * cell, cell, out _) / (1 << lod);
     }
+
+    public BiomeSample BiomeAt(int wx, int wz, int lod)
+    {
+        float cell = VoxelConstants.VoxelSize * (1 << lod);
+        return _biomes.Sample(wx * cell, wz * cell);
+    }
+
+    public byte BiomeTintAt(int wx, int wz, int lod) => BiomeAt(wx, wz, lod).TintIndex;
+
+    public SmallPlantPlacement[] BuildCavePlants(Chunk chunk, HeightCache column) =>
+        _plants.BuildCavePlants(chunk, column);
 
     /// <summary>World Y of the primary heightmap surface, in the voxel grid of <paramref name="lod"/>.</summary>
     public int SurfaceY(int wx, int wz, int lod) => (int)MathF.Floor(GetHeight(wx, wz, lod));
@@ -65,16 +80,49 @@ public sealed class TerrainGenerator
     public HeightCache BuildColumn(int chunkX, int chunkZ, byte lod = 0)
     {
         int[] surface = new int[VoxelConstants.ChunkSizeSquared];
+        var biomes = new BiomeSample[VoxelConstants.ChunkSizeSquared];
         int baseX = Coords.ChunkToWorldAxis(chunkX);
         int baseZ = Coords.ChunkToWorldAxis(chunkZ);
+        float cell = VoxelConstants.VoxelSize * (1 << lod);
+        int lodScale = 1 << lod;
 
         for (int lz = 0; lz < Size; lz++)
         for (int lx = 0; lx < Size; lx++)
         {
-            surface[lz * Size + lx] = SurfaceY(baseX + lx, baseZ + lz, lod);
+            int index = lz * Size + lx;
+            surface[index] = (int)MathF.Floor(HeightInBaseVoxels(
+                (baseX + lx) * cell,
+                (baseZ + lz) * cell,
+                cell,
+                out BiomeSample biome) / lodScale);
+            biomes[index] = biome;
         }
 
-        return new HeightCache(chunkX, chunkZ, lod, surface);
+        PlantLayout plants = PlantLayout.Empty;
+        if (lod == 0)
+        {
+            PlantSite SiteAt(int wx, int wz)
+            {
+                int lx = wx - baseX;
+                int lz = wz - baseZ;
+                if ((uint)lx < Size && (uint)lz < Size)
+                {
+                    int index = lz * Size + lx;
+                    return new PlantSite(surface[index], biomes[index]);
+                }
+
+                float height = HeightInBaseVoxels(
+                    wx * VoxelConstants.VoxelSize,
+                    wz * VoxelConstants.VoxelSize,
+                    VoxelConstants.VoxelSize,
+                    out BiomeSample biome);
+                return new PlantSite((int)MathF.Floor(height), biome);
+            }
+
+            plants = _plants.BuildColumn(chunkX, chunkZ, SiteAt);
+        }
+
+        return new HeightCache(chunkX, chunkZ, lod, surface, biomes, plants);
     }
 
     /// <summary>Generates one chunk, sampling its column heightmap first. Convenience for tests and one-offs.</summary>
@@ -98,7 +146,7 @@ public sealed class TerrainGenerator
         int band = VoxelConstants.OverhangBandVoxels;
         int seaLevel = VoxelConstants.SeaLevelVoxels >> key.Lod;
         ChunkFill heightFill = column.Classify(key.Y, band, cavePossible: false);
-        if (heightFill == ChunkFill.Air) return new Chunk(key, VoxelType.Air);
+        if (heightFill == ChunkFill.Air) return Finish(new Chunk(key, VoxelType.Air), column);
         if (heightFill == ChunkFill.Water) return new Chunk(key, VoxelType.Water);
 
         int bottom = Coords.ChunkToWorldAxis(key.Y);
@@ -135,6 +183,7 @@ public sealed class TerrainGenerator
         for (int lx = 0; lx < Size; lx++)
         {
             int surface = column.SurfaceY(lx, lz);
+            BiomeSample biome = column.BiomeAt(lx, lz);
             // Only inspect above the chunk when a surface-connected soil profile
             // can actually reach back into it. Far underground every solid here
             // is stone, and a cave crossing the upper boundary starts a stone cave
@@ -169,7 +218,7 @@ public sealed class TerrainGenerator
                 // surface profile. A new run under cave air is a cave floor and
                 // stays stone, even though it too has a topmost solid voxel.
                 VoxelType material = runTop >= surface - band
-                    ? Material(y, runTop, surface, seaLevel, beach)
+                    ? Material(y, runTop, surface, seaLevel, beach, biome, key.Lod)
                     : VoxelType.Stone;
                 chunk.Set(lx, y - bottom, lz, material);
             }
@@ -188,6 +237,12 @@ public sealed class TerrainGenerator
         // A chunk the classifier called Mixed can still come out uniform when the
         // surface only grazes it — every column solid to the top, or none of them
         // solid at all. Collapsing gets the 32 KB back and lets it skip meshing.
+        return Finish(chunk, column);
+    }
+
+    private Chunk Finish(Chunk chunk, HeightCache column)
+    {
+        _plants.ApplyTrees(chunk, column.Plants);
         chunk.TryCollapse();
         return chunk;
     }
@@ -210,11 +265,13 @@ public sealed class TerrainGenerator
         for (int lx = 0; lx < Size; lx++)
         {
             int surface = column.SurfaceY(lx, lz);
+            BiomeSample biome = column.BiomeAt(lx, lz);
             int topLocal = Math.Min(Size - 1, surface - bottom);
 
             for (int ly = 0; ly <= topLocal; ly++)
             {
-                chunk.Set(lx, ly, lz, Material(bottom + ly, surface, surface, seaLevel, beach));
+                chunk.Set(lx, ly, lz,
+                    Material(bottom + ly, surface, surface, seaLevel, beach, biome, key.Lod));
             }
 
             int waterBottom = Math.Max(0, surface + 1 - bottom);
@@ -286,12 +343,22 @@ public sealed class TerrainGenerator
     /// thicker soil band in world terms, which is invisible — only the topmost
     /// voxel of a column is ever drawn.
     /// </summary>
-    private static VoxelType Material(int y, int runTop, int surfaceY, int seaLevel, int beach)
+    private static VoxelType Material(
+        int y,
+        int runTop,
+        int surfaceY,
+        int seaLevel,
+        int beach,
+        BiomeSample biome,
+        int lod)
     {
         int depth = runTop - y;
+        int soilDepth = Math.Clamp(
+            (int)MathF.Round(biome.SoilDepthVoxels), 1, VoxelConstants.SoilDepthVoxels);
 
-        if (depth >= VoxelConstants.SoilDepthVoxels) return VoxelType.Stone;
-        if (surfaceY <= seaLevel + beach) return VoxelType.Sand;
+        if (depth >= soilDepth) return VoxelType.Stone;
+        if (surfaceY <= seaLevel + beach || biome.DesertWeight >= 0.52f) return VoxelType.Sand;
+        if (depth == 0 && runTop >= biome.SnowLineVoxels / (1 << lod)) return VoxelType.Snow;
         return depth == 0 ? VoxelType.Grass : VoxelType.Dirt;
     }
 
@@ -300,9 +367,10 @@ public sealed class TerrainGenerator
     /// <paramref name="cell"/> is the sampling grid spacing in meters, which is
     /// what the Nyquist octave clamp keys off.
     /// </summary>
-    private float HeightInBaseVoxels(float mx, float mz, float cell)
+    private float HeightInBaseVoxels(float mx, float mz, float cell, out BiomeSample biome)
     {
-        float voxels = BaseTerrainHeight(mx, mz, cell, out float dx, out float dz);
+        biome = _biomes.Sample(mx, mz);
+        float voxels = BaseTerrainHeight(mx, mz, cell, biome, out float dx, out float dz);
 
         // Reuse part of the broad domain warp so compact feature outlines do not
         // reveal their placement grid as perfect ellipses. Plateaus, basins and
@@ -314,7 +382,13 @@ public sealed class TerrainGenerator
         {
             float anchor = feature.Kind == TerrainFeatureKind.Ridge
                 ? voxels
-                : BaseTerrainHeight(feature.CenterX, feature.CenterZ, cell, out _, out _);
+                : BaseTerrainHeight(
+                    feature.CenterX,
+                    feature.CenterZ,
+                    cell,
+                    _biomes.Sample(feature.CenterX, feature.CenterZ),
+                    out _,
+                    out _);
             voxels = TerrainFeatures.ApplyHeight(feature, shape, support, voxels, anchor);
         }
 
@@ -323,7 +397,13 @@ public sealed class TerrainGenerator
         return Math.Clamp(voxels, 1f, VoxelConstants.WorldHeightVoxels - 2f);
     }
 
-    private float BaseTerrainHeight(float mx, float mz, float cell, out float dx, out float dz)
+    private float BaseTerrainHeight(
+        float mx,
+        float mz,
+        float cell,
+        BiomeSample biome,
+        out float dx,
+        out float dz)
     {
         int octaves = Noise.OctavesForCell(
             VoxelConstants.TerrainOctaves,
@@ -354,8 +434,9 @@ public sealed class TerrainGenerator
             (mz + dz) / VoxelConstants.TerrainWavelengthMeters,
             octaves,
             VoxelConstants.TerrainLacunarity,
-            VoxelConstants.TerrainGain);
+            biome.TerrainGain);
 
-        return VoxelConstants.TerrainBaseVoxels + h * VoxelConstants.TerrainAmplitudeVoxels;
+        return VoxelConstants.TerrainBaseVoxels
+            + h * VoxelConstants.TerrainAmplitudeVoxels * biome.AmplitudeScale;
     }
 }

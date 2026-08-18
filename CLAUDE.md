@@ -207,7 +207,8 @@ Meshing/
   PaddedSnapshot.cs    34³ copy + 26-neighbor border  (engine-free)
   MeshPass.cs          opaque/fluid membership + boundary rules  (engine-free)
   GreedyMesher.cs      shared opaque/fluid sweep, opaque-only AO
-  MeshData.cs          plain arrays from the worker; ToArrayMesh() is main-thread
+  FoliageMesher.cs     two alpha-cutout cross-quads per small plant (non-colliding)
+  MeshData.cs          plain arrays + optional UVs; ToArrayMesh() is main-thread
   NaiveMesher.cs       phase 1 mesher, kept only as the quad-count baseline
                        (nothing calls it any more; the number is in Phase status)
 Gen/
@@ -215,6 +216,8 @@ Gen/
   HeightCache.cs       per-column heightmap + min/max + ChunkFill  (engine-free)
   CaveCarver.cs        trilinear 3D lattices + sound tunnel interval bound  (engine-free)
   TerrainFeatures.cs   compact plateaus/basins/ridges/terraces  (engine-free)
+  BiomeTable.cs        1 km climate fields -> five blended biome weights  (engine-free)
+  PlantGenerator.cs    padded hashed placement + coarse solid trees  (engine-free)
   TerrainGenerator.cs  GetHeight(wx,wz,lod), BuildColumn, Generate  (engine-free)
 World/
   ChunkJob.cs          job kinds + blocking priority JobQueue  (engine-free)
@@ -517,6 +520,33 @@ avoids the `.tscn` transform trap below.
   rising seabed; the same fully checked land step probe now applies while swimming
   near the bottom. Per the one-run workflow, that follow-up was build/unit verified
   rather than hidden behind repeated walkthroughs.
-- Next: **5.4** biomes and
-  plants, then phase 6 — world modification (DDA voxel raycast, brushes, dirty
+- **Phase 5.4 — Biomes and plants: done.** 193 tests green. Two deterministic
+  1,024 m climate fields produce normalized weights for Plains, Forest, Desert,
+  Tundra and Mountains. Terrain still evaluates one height function: amplitude,
+  octave gain, soil depth and snow line are continuously blended parameters.
+  The measured worst change across one 0.25 m column is 0.000222 amplitude,
+  0.000060 gain and 0.002153 soil voxels, so there is no biome-border cliff.
+  Appearance uses exactly 16 temperature/moisture tint bands in the greedy merge
+  key; only 28 of 32,000 adjacent probe columns crossed a tint boundary. Snow is
+  a real opaque/collidable voxel type.
+  Trees use one hash-jittered candidate per 6 m cell and every column scans the
+  12-voxel canopy padding. A regression reproduces a border-crossing tree from
+  both sides and proves a chunk generated alone is byte-identical after its 3x3
+  neighborhood was generated. Trunks are 0.5 m thick; broadleaf and conifer
+  canopies are solid volumes on a 4-voxel/1 m lattice. Their conservative tested
+  ceilings are 468 and 492 quads against the 500-quad limit. Trunks and leaves use
+  the ordinary opaque collision mesh, so trunks block and canopy tops are floors.
+  Grass, flowers, shoreline reeds and cave-floor mushrooms are deterministic
+  alpha-scissor cross-quads in a third, non-colliding mesh pass.
+  The forest render settled with 667 visible chunk nodes and showed continuous
+  tinted land, solid crowns and small-plant cutouts. The one requested 20 s
+  walkthrough held **6.9 ms steady-state p95/p99, 7.1 ms max and zero stalls**.
+  Its straight-line bot hit solid trunks and therefore covered only 20%; it cannot
+  steer around the obstacles this phase deliberately adds. The moving scene
+  measured 850 chunk renders / 1,399 `MeshInstance3D`, with 651,908 opaque, 9,088
+  water and only 7,716 foliage quads. The instance count is above the risk
+  register's 600–1,100 signal, but measured frame time does not scale yet; keep it
+  visible in the HUD and use the documented vertical-stack merge if LOD does not
+  relieve it.
+- Next: **phase 6** — world modification (DDA voxel raycast, brushes, dirty
   propagation to the neighbors whose padded snapshots just went stale).

@@ -128,7 +128,10 @@ public partial class DebugHud : CanvasLayer
         }
 
         _text.Append($"world   {_world.LoadedColumns} columns  {_world.LoadedChunks} chunks  ");
-        _text.Append($"{_world.MeshNodes} meshes  jobs {_world.PendingJobs}+{_world.PendingResults}\n");
+        _text.Append($"{_world.MeshNodes} chunks/{_world.MeshInstances} mesh instances  ");
+        _text.Append($"jobs {_world.PendingJobs}+{_world.PendingResults}\n");
+        _text.Append($"quads   {_world.OpaqueQuads} opaque + {_world.FluidQuads} water + ");
+        _text.Append($"{_world.FoliageQuads} foliage\n");
         _text.Append($"upload  {_world.TotalUploads} made - {_world.TotalEvictions} freed = ");
         _text.Append($"{_world.TotalUploads - _world.TotalEvictions} live\n");
 

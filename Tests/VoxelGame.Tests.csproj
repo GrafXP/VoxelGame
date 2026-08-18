@@ -26,6 +26,8 @@
     <Compile Include="../Meshing/PaddedSnapshot.cs" Link="Meshing/PaddedSnapshot.cs" />
     <Compile Include="../Meshing/MeshPass.cs" Link="Meshing/MeshPass.cs" />
     <Compile Include="../Gen/Noise.cs" Link="Gen/Noise.cs" />
+    <Compile Include="../Gen/BiomeTable.cs" Link="Gen/BiomeTable.cs" />
+    <Compile Include="../Gen/PlantGenerator.cs" Link="Gen/PlantGenerator.cs" />
     <Compile Include="../Gen/TerrainFeatures.cs" Link="Gen/TerrainFeatures.cs" />
     <Compile Include="../Gen/HeightCache.cs" Link="Gen/HeightCache.cs" />
     <Compile Include="../Gen/CaveCarver.cs" Link="Gen/CaveCarver.cs" />

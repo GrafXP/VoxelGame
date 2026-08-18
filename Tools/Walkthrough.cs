@@ -294,7 +294,9 @@ public partial class Walkthrough : Node
         _stats.Print(_elapsed);
 
         GD.Print($"  loaded   : columns {_manager.LoadedColumns}, chunks {_manager.LoadedChunks}, "
-               + $"mesh nodes {_manager.MeshNodes}");
+               + $"chunk renders {_manager.MeshNodes}, mesh instances {_manager.MeshInstances}");
+        GD.Print($"  quads    : {_manager.OpaqueQuads} opaque, {_manager.FluidQuads} water, "
+               + $"{_manager.FoliageQuads} foliage");
         GD.Print($"  collide  : {_manager.Colliders} bodies live, {_manager.TotalColliderBuilds} built, "
                + $"{_manager.TotalColliderFrees} freed, {_manager.PendingColliders} pending");
         GD.Print($"  shapes   : {_manager.TotalColliderMs:F0} ms of shape building total, "

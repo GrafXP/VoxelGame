@@ -122,6 +122,10 @@ public static class GreedyMesher
         // below the terrain and grows a dark overlapping sheet along shorelines.
         if (!MeshPassRules.EmitsBoundary(type, outward, pass)) return 0;
 
+        int ownerX = nearSolid ? position[0] : position[0] + step[0];
+        int ownerZ = nearSolid ? position[2] : position[2] + step[2];
+        int tint = snapshot.Tint(ownerX, ownerZ);
+
         bool backface = !nearSolid;
 
         // AO is sampled in the plane one step out from the face, on the air side.
@@ -136,7 +140,8 @@ public static class GreedyMesher
 
         return (int)type
              | (backface ? 1 << 8 : 0)
-             | (ao0 << 9) | (ao1 << 11) | (ao2 << 13) | (ao3 << 15);
+             | (ao0 << 9) | (ao1 << 11) | (ao2 << 13) | (ao3 << 15)
+             | (tint << 17);
     }
 
     /// <summary>
@@ -247,6 +252,7 @@ public static class GreedyMesher
         int ao1 = (key >> 11) & 3;
         int ao2 = (key >> 13) & 3;
         int ao3 = (key >> 15) & 3;
+        byte tint = (byte)((key >> 17) & 0x0F);
 
         var origin = new Vector3(position[0], position[1], position[2]);
 
@@ -258,7 +264,7 @@ public static class GreedyMesher
         var normal = Vector3.Zero;
         normal[d] = backface ? -1 : 1;
 
-        Color baseColor = VoxelPalette.Of(type);
+        Color baseColor = VoxelPalette.Of(type, tint);
 
         int start = vertices.Count;
         // Corner order matches the AO order in FaceKey: (u0,v0), (u1,v0), (u1,v1), (u0,v1).

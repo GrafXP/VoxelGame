@@ -41,13 +41,20 @@ public sealed class HeightCache
     private const int Size = VoxelConstants.ChunkSize;
 
     private readonly int[] _surfaceY;
+    private readonly BiomeSample[] _biomes;
 
     /// <param name="surfaceY">
     /// <see cref="VoxelConstants.ChunkSizeSquared"/> heights indexed
     /// <c>lz * ChunkSize + lx</c>. Taken by reference, not copied — the generator
     /// builds it and hands over ownership.
     /// </param>
-    public HeightCache(int chunkX, int chunkZ, byte lod, int[] surfaceY)
+    public HeightCache(
+        int chunkX,
+        int chunkZ,
+        byte lod,
+        int[] surfaceY,
+        BiomeSample[]? biomes = null,
+        PlantLayout? plants = null)
     {
         if (surfaceY.Length != VoxelConstants.ChunkSizeSquared)
         {
@@ -60,6 +67,15 @@ public sealed class HeightCache
         ChunkZ = chunkZ;
         Lod = lod;
         _surfaceY = surfaceY;
+        _biomes = biomes ?? new BiomeSample[VoxelConstants.ChunkSizeSquared];
+        if (_biomes.Length != VoxelConstants.ChunkSizeSquared)
+        {
+            throw new ArgumentException(
+                $"Expected {VoxelConstants.ChunkSizeSquared} biome samples, got {_biomes.Length}.",
+                nameof(biomes));
+        }
+        if (biomes is null) Array.Fill(_biomes, BiomeSample.Default);
+        Plants = plants ?? PlantLayout.Empty;
 
         int min = int.MaxValue;
         int max = int.MinValue;
@@ -84,8 +100,12 @@ public sealed class HeightCache
 
     public int MaxSurfaceY { get; }
 
+    public PlantLayout Plants { get; }
+
     /// <summary>World Y of the primary heightmap surface for one column.</summary>
     public int SurfaceY(int lx, int lz) => _surfaceY[lz * Size + lx];
+
+    public BiomeSample BiomeAt(int lx, int lz) => _biomes[lz * Size + lx];
 
     /// <summary>
     /// Classifies the chunk at <paramref name="chunkY"/> in this column without

@@ -589,6 +589,10 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
             for (int y = VoxelConstants.WorldHeightVoxels - 1; y >= 0; y--)
             {
                 VoxelType actual = VoxelAt(stack, lx, y, lz);
+                // This regression owns the terrain material run. Phase 5.4's
+                // collidable structure voxels may sit above or touch that run,
+                // but they do not change what the underlying surface is.
+                if (actual is VoxelType.Trunk or VoxelType.Leaves) continue;
                 if (!actual.IsOpaque())
                 {
                     inRun = false;
@@ -829,8 +833,11 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
         return stack[cy].Get(lx, Coords.WorldToLocalAxis(worldY), lz);
     }
 
-    private static bool SolidAt(Chunk[] stack, int lx, int worldY, int lz) =>
-        VoxelAt(stack, lx, worldY, lz).IsOpaque();
+    private static bool SolidAt(Chunk[] stack, int lx, int worldY, int lz)
+    {
+        VoxelType type = VoxelAt(stack, lx, worldY, lz);
+        return type.IsOpaque() && type is not VoxelType.Trunk and not VoxelType.Leaves;
+    }
 
     private static int TopSolidY(Chunk[] stack, int lx, int lz)
     {

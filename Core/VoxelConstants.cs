@@ -270,6 +270,27 @@ public static class VoxelConstants
     /// <summary>Fraction of ordinary gravity used to approach the buoyant swim velocity.</summary>
     public const float WaterGravityScale = 0.25f;
 
+    // ---- Biomes and plants (PLAN.md phase 5.4) ----
+
+    /// <summary>A biome is a place travelled through, not a patch visible end-to-end.</summary>
+    public const float BiomeWavelengthMeters = 1024f;
+
+    /// <summary>Four temperature by four moisture tint bands preserve greedy merges.</summary>
+    public const int BiomeTintSteps = 16;
+
+    public const float PlantSpacingMeters = 6f;
+
+    /// <summary>Three metres; a chunk scans this far out for crossing canopies.</summary>
+    public const int MaxPlantRadiusVoxels = 12;
+
+    /// <summary>One-metre blocks shape solid canopies without voxel confetti.</summary>
+    public const int FoliageLatticeVoxels = 4;
+
+    public const int TreeQuadBudget = 500;
+
+    /// <summary>One small-plant candidate per square metre before biome/hash rejection.</summary>
+    public const int SmallPlantSpacingVoxels = 4;
+
     // ---- The player (PLAN.md phase 5) ----
     //
     // Deliberately in meters rather than voxels. A person is 1.8 m tall whatever

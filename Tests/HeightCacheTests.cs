@@ -65,6 +65,18 @@ public class HeightCacheTests
     }
 
     [Fact]
+    public void BiomeSamplesAreCarriedWithTheirColumns()
+    {
+        int[] heights = new int[VoxelConstants.ChunkSizeSquared];
+        var biomes = new BiomeSample[VoxelConstants.ChunkSizeSquared];
+        biomes[3 * Size + 7] = BiomeSample.Default with { DesertWeight = 0.75f };
+
+        var cache = new HeightCache(0, 0, 0, heights, biomes);
+
+        Assert.Equal(0.75f, cache.BiomeAt(7, 3).DesertWeight);
+    }
+
+    [Fact]
     public void AWrongLengthHeightmapIsRejected()
     {
         Assert.Throws<ArgumentException>(() => new HeightCache(0, 0, 0, new int[16]));

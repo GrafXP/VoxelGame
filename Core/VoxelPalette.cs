@@ -29,7 +29,32 @@ public static class VoxelPalette
 
         new Color(0.92f, 0.93f, 0.95f), // Cloud — lit normally, so it warms at sunset for free
         new Color(0.16f, 0.43f, 0.62f), // Water — alpha lives on its separate material
+        new Color(0.82f, 0.87f, 0.91f), // Snow
+        new Color(0.34f, 0.22f, 0.12f), // Trunk
+        new Color(0.24f, 0.48f, 0.19f), // Leaves
     ];
 
     public static Color Of(VoxelType type) => Table[(int)type];
+
+    public static Color Of(VoxelType type, byte tintIndex)
+    {
+        Color color = Of(type);
+        if (type is VoxelType.Air or VoxelType.Cloud or VoxelType.Water or VoxelType.Trunk)
+        {
+            return color;
+        }
+
+        BiomeTint tint = BiomeTable.Tint(tintIndex);
+        float strength = type switch
+        {
+            VoxelType.Grass or VoxelType.Leaves => 1f,
+            VoxelType.Snow => 0.25f,
+            VoxelType.Sand => 0.45f,
+            _ => 0.20f,
+        };
+        float r = Mathf.Lerp(1f, tint.R, strength);
+        float g = Mathf.Lerp(1f, tint.G, strength);
+        float b = Mathf.Lerp(1f, tint.B, strength);
+        return new Color(color.R * r, color.G * g, color.B * b, color.A);
+    }
 }

@@ -99,6 +99,11 @@ public partial class ChunkManager : Node3D
     private readonly Func<ChunkKey, Chunk?> _neighborLookup;
     private StandardMaterial3D _material = null!;
     private StandardMaterial3D _waterMaterial = null!;
+    private StandardMaterial3D _foliageMaterial = null!;
+    private int _meshInstances;
+    private long _opaqueQuads;
+    private long _fluidQuads;
+    private long _foliageQuads;
     private bool _focusValid;
 
     /// <summary>
@@ -125,6 +130,10 @@ public partial class ChunkManager : Node3D
     public int LoadedColumns => _columns.Count;
     public int LoadedChunks => _chunks.Count;
     public int MeshNodes => _rendered.Count;
+    public int MeshInstances => _meshInstances;
+    public long OpaqueQuads => _opaqueQuads;
+    public long FluidQuads => _fluidQuads;
+    public long FoliageQuads => _foliageQuads;
     /// <summary>Queued plus currently executing worker jobs.</summary>
     public int PendingJobs => _jobs.Count + Volatile.Read(ref _activeJobs);
     public int PendingResults => _results.Count;
@@ -159,6 +168,18 @@ public partial class ChunkManager : Node3D
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
             DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Always,
             RenderPriority = 1,
+        };
+
+        _foliageMaterial = new StandardMaterial3D
+        {
+            VertexColorUseAsAlbedo = true,
+            AlbedoTexture = BuildFoliageMask(),
+            Roughness = 1.0f,
+            Metallic = 0.0f,
+            Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor,
+            AlphaScissorThreshold = 0.5f,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.Nearest,
         };
 
         for (int i = 0; i < VoxelConstants.WorkerThreads; i++)
@@ -354,6 +375,7 @@ public partial class ChunkManager : Node3D
         {
             if (HorizontalDistanceSquared(key.X, key.Z, chunkX, chunkZ) <= limit) continue;
             FreeCollider(render);
+            RemoveRenderStats(render);
             render.Node.QueueFree();
             _evictionScratch.Add(key);
         }
@@ -426,6 +448,7 @@ public partial class ChunkManager : Node3D
         if (_rendered.Remove(key, out ChunkRender? previous))
         {
             FreeCollider(previous);
+            RemoveRenderStats(previous);
             previous.Node.QueueFree();
         }
 
@@ -460,11 +483,26 @@ public partial class ChunkManager : Node3D
             });
         }
 
+        if (result.Foliage is not null)
+        {
+            node.AddChild(new MeshInstance3D
+            {
+                Name = "Foliage",
+                Mesh = result.Foliage.ToArrayMesh(),
+                MaterialOverride = _foliageMaterial,
+            });
+        }
+
         AddChild(node);
-        _rendered[key] = new ChunkRender(
+        var render = new ChunkRender(
             node,
             result.Opaque?.Vertices ?? [],
-            result.Opaque?.Indices ?? []);
+            result.Opaque?.Indices ?? [],
+            result.Opaque?.QuadCount ?? 0,
+            result.Fluid?.QuadCount ?? 0,
+            result.Foliage?.QuadCount ?? 0);
+        _rendered[key] = render;
+        AddRenderStats(render);
         TotalUploads++;
 
         if (result.Opaque is not null
@@ -483,6 +521,36 @@ public partial class ChunkManager : Node3D
         {
             GD.PushError($"Chunk worker failed: {error}");
         }
+    }
+
+    private static ImageTexture BuildFoliageMask()
+    {
+        Image image = Image.CreateEmpty(8, 8, false, Image.Format.Rgba8);
+        for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 8; x++)
+        {
+            bool stem = x is 3 or 4 && y >= 2;
+            bool crown = y <= 3 && Math.Abs(x - 3.5f) <= 2.5f - y * 0.45f;
+            bool blade = y >= 4 && (x == 2 && y <= 6 || x == 5 && y <= 5);
+            image.SetPixel(x, y, new Color(1f, 1f, 1f, stem || crown || blade ? 1f : 0f));
+        }
+        return ImageTexture.CreateFromImage(image);
+    }
+
+    private void AddRenderStats(ChunkRender render)
+    {
+        _meshInstances += render.MeshInstances;
+        _opaqueQuads += render.OpaqueQuads;
+        _fluidQuads += render.FluidQuads;
+        _foliageQuads += render.FoliageQuads;
+    }
+
+    private void RemoveRenderStats(ChunkRender render)
+    {
+        _meshInstances -= render.MeshInstances;
+        _opaqueQuads -= render.OpaqueQuads;
+        _fluidQuads -= render.FluidQuads;
+        _foliageQuads -= render.FoliageQuads;
     }
 
     // ---- Main thread: collision ----
@@ -715,15 +783,23 @@ public partial class ChunkManager : Node3D
         // Reads the real neighbors, so faces on a shared border are suppressed on
         // both sides. Once built, meshing touches nothing else — no locks, no
         // neighbor lookups, nothing that can change underfoot.
-        PaddedSnapshot snapshot = PaddedSnapshot.Build(chunk, _neighborLookup);
+        PaddedSnapshot snapshot = PaddedSnapshot.Build(
+            chunk,
+            _neighborLookup,
+            (wx, wz) => _generator.BiomeTintAt(wx, wz, key.Lod));
         MeshData? opaque = GreedyMesher.Build(snapshot, MeshPass.Opaque);
         MeshData? fluid = GreedyMesher.Build(snapshot, MeshPass.Fluid);
+        HeightCache column = GetColumn(key.X, key.Z);
+        MeshData? foliage = FoliageMesher.Build(
+            key,
+            column.Plants,
+            _generator.BuildCavePlants(chunk, column));
 
         // Null means a chunk with voxels but no visible surface — fully enclosed
         // by solid neighbors. Nothing to upload and nothing to record.
-        if (opaque is null && fluid is null) return;
+        if (opaque is null && fluid is null && foliage is null) return;
 
-        _results.Push(new MeshResult(key, opaque, fluid), MeshPriority(key));
+        _results.Push(new MeshResult(key, opaque, fluid, foliage), MeshPriority(key));
     }
 
     /// <summary>
@@ -800,7 +876,11 @@ public partial class ChunkManager : Node3D
 }
 
 /// <summary>A finished mesh waiting for its trip through the main thread.</summary>
-public readonly record struct MeshResult(ChunkKey Key, MeshData? Opaque, MeshData? Fluid);
+public readonly record struct MeshResult(
+    ChunkKey Key,
+    MeshData? Opaque,
+    MeshData? Fluid,
+    MeshData? Foliage);
 
 /// <summary>
 /// One chunk's presence in the scene: the mesh node, the geometry it was built
@@ -812,7 +892,13 @@ public readonly record struct MeshResult(ChunkKey Key, MeshData? Opaque, MeshDat
 /// is most of the array bytes, so a loaded chunk carries about 50 KB here rather
 /// than 130 KB.
 /// </summary>
-internal sealed class ChunkRender(Node3D node, Vector3[] vertices, int[] indices)
+internal sealed class ChunkRender(
+    Node3D node,
+    Vector3[] vertices,
+    int[] indices,
+    int opaqueQuads,
+    int fluidQuads,
+    int foliageQuads)
 {
     public Node3D Node { get; } = node;
 
@@ -820,6 +906,13 @@ internal sealed class ChunkRender(Node3D node, Vector3[] vertices, int[] indices
     public Vector3[] Vertices { get; } = vertices;
 
     public int[] Indices { get; } = indices;
+
+    public int OpaqueQuads { get; } = opaqueQuads;
+    public int FluidQuads { get; } = fluidQuads;
+    public int FoliageQuads { get; } = foliageQuads;
+    public int MeshInstances => (OpaqueQuads > 0 ? 1 : 0)
+                              + (FluidQuads > 0 ? 1 : 0)
+                              + (FoliageQuads > 0 ? 1 : 0);
 
     public bool HasCollisionGeometry => Indices.Length > 0;
 

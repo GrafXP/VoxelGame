@@ -24,7 +24,7 @@ public partial class Main : Node3D
 
     public override void _Ready()
     {
-        GD.Print("=== VoxelGame — phase 5.3 ===");
+        GD.Print("=== VoxelGame — phase 5.4 ===");
         GD.Print($"  Godot   : {Engine.GetVersionInfo()["string"]}");
         GD.Print($"  Runtime : {RuntimeInformation.FrameworkDescription}");
         GD.Print($"  Chunk   : {VoxelConstants.ChunkSize}^3 voxels @ "
