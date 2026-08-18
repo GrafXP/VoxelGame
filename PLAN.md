@@ -841,13 +841,14 @@ VoxelGame/
     TreeBuilder.cs         // trunk + solid canopy on a coarse lattice (5.4)
   Sky/
     DayCycle.cs            // sun, moon, sky colors, fog, ambient - one phase value (5.1)
-    CloudLayer.cs          // own grid, greedy-meshed, 3x3 treadmill, 2 m voxels (5.1)
+    CloudLayer.cs          // own grid, greedy-meshed, 5x5 treadmill, 8 m voxels (5.1)
     Rain.cs                // GPUParticles3D box that follows the camera (5.1)
     Weather.cs             // one wetness value driving all four effects (5.1)
   Player/
     PlayerController.cs    // CharacterBody3D, look, move, swim (5.3)
     VoxelRaycast.cs        // DDA
   Tools/
+    DebugHud.cs            // F3 live frame/world/player/day/cloud diagnostics
     DayCycleShots.cs       // -- --daycycle <n> <dir>, a day as a contact sheet (5.1)
   Scenes/
     Main.tscn

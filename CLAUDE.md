@@ -81,6 +81,7 @@ dotnet test Tests/VoxelGame.Tests.csproj       # unit suite (engine-free, ~1 s)
                                                              # unphotographable, since the sun and
                                                              # moon spend most of their arc above a
                                                              # horizontally-aimed 21 deg half-FOV
+& $godot --path $proj -- --hud --shot out.png            # include the normally-hidden debug HUD
 
 # Sprint the player in a straight line for N seconds. Reports distance against
 # what full speed would have covered, per-second progress (a stall averages away
@@ -230,6 +231,7 @@ Sky/
   CloudLayer.cs        own grid at 8 m voxels, greedy-meshed, 5x5 treadmill
   Rain.cs              GpuParticles3D box that follows the camera
 Tools/
+  DebugHud.cs          F3 live overlay: frame/world/player/day/cloud diagnostics
   CommandLine.cs       the `--` arg surface in one place
   WorldSettle.cs       shared "wait for streaming to go quiet" used by both shot tools
   Screenshot.cs        `-- --shot <path>`; waits for the world to settle first
@@ -239,7 +241,7 @@ Tools/
   RunStats.cs          frame percentiles, memory drift, GC counts
 Tests/                 xunit; NOT in the .sln and excluded from the game csproj
 Scenes/Main.tscn
-Main.cs                bootstrap — ChunkManager, player, camera toggle (F)
+Main.cs                bootstrap — ChunkManager, player, camera toggle (F), HUD (F3)
 ```
 
 There is no `Scenes/Player.tscn` (PLAN.md §7 sketches one). The player builds its

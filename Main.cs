@@ -20,6 +20,7 @@ public partial class Main : Node3D
     private DayCycle? _day;
     private CloudLayer? _clouds;
     private Rain? _rain;
+    private DebugHud? _hud;
 
     public override void _Ready()
     {
@@ -79,6 +80,8 @@ public partial class Main : Node3D
             SpawnPlayer();
         }
 
+        _hud = DebugHud.Install(this, _world, _player, _day, _clouds);
+
         Screenshot.InstallIfRequested(this, _world, _clouds);
         DayCycleShots.InstallIfRequested(this, _world, _day, _clouds);
         Flythrough.InstallIfRequested(this, _world, _clouds, _rain);
@@ -86,7 +89,7 @@ public partial class Main : Node3D
 
         GD.Print(_player is null
             ? "  WASD + mouse to fly, Space/Ctrl up/down, Shift sprint, Esc releases mouse."
-            : "  WASD + mouse to walk, Space jumps, Shift sprints, F toggles the free-fly camera, Esc releases mouse.");
+            : "  WASD + mouse to walk, Space jumps, Shift sprints, F toggles the free-fly camera, F3 toggles diagnostics, Esc releases mouse.");
     }
 
     /// <summary>
