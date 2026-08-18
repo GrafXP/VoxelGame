@@ -119,7 +119,10 @@ public sealed class TerrainGenerator
                 return new PlantSite((int)MathF.Floor(height), biome);
             }
 
-            plants = _plants.BuildColumn(chunkX, chunkZ, SiteAt);
+            int? GroundAt(int wx, int wz, int primarySurface) =>
+                PlantGroundAt(wx, wz, primarySurface);
+
+            plants = _plants.BuildColumn(chunkX, chunkZ, SiteAt, GroundAt);
         }
 
         return new HeightCache(chunkX, chunkZ, lod, surface, biomes, plants);
@@ -331,6 +334,42 @@ public sealed class TerrainGenerator
             ? VoxelConstants.CaveMouthRadius
             : VoxelConstants.CaveThreshold;
         return !caves.IsTunnel(lx, ly, lz, radius);
+    }
+
+    /// <summary>
+    /// Resolves the final generated top voxel for vegetation. The primary
+    /// heightmap can differ from this by the full overhang band, which is why
+    /// using it directly left plants visibly floating or buried.
+    /// </summary>
+    private int? PlantGroundAt(int wx, int wz, int surface)
+    {
+        int band = VoxelConstants.OverhangBandVoxels;
+        int top = Math.Min(VoxelConstants.WorldHeightVoxels - 1, surface + band);
+        int bottom = Math.Max(0, surface - band);
+
+        for (int y = top; y >= bottom; y--)
+        {
+            float density = Math.Clamp(
+                _carver.SampleOverhangAt(wx, y, wz) * VoxelConstants.OverhangStrength,
+                -1f,
+                1f);
+            if (y > surface + band * density) continue;
+
+            if (y >= VoxelConstants.CaveFloorVoxels)
+            {
+                int ceiling = surface - band - VoxelConstants.CaveCeilingVoxels;
+                float radius = y > ceiling - VoxelConstants.CaveMouthDepthVoxels
+                    ? VoxelConstants.CaveMouthRadius
+                    : VoxelConstants.CaveThreshold;
+                if (_carver.IsTunnelAt(wx, y, wz, radius)) continue;
+            }
+
+            return y;
+        }
+
+        // A surface cave mouth can remove the whole bounded surface band. It is
+        // not a valid place to grow a tree or a floating tuft above the opening.
+        return null;
     }
 
     /// <summary>

@@ -520,7 +520,7 @@ avoids the `.tscn` transform trap below.
   rising seabed; the same fully checked land step probe now applies while swimming
   near the bottom. Per the one-run workflow, that follow-up was build/unit verified
   rather than hidden behind repeated walkthroughs.
-- **Phase 5.4 — Biomes and plants: done.** 193 tests green. Two deterministic
+- **Phase 5.4 — Biomes and plants: done.** 194 tests green. Two deterministic
   1,024 m climate fields produce normalized weights for Plains, Forest, Desert,
   Tundra and Mountains. Terrain still evaluates one height function: amplitude,
   octave gain, soil depth and snow line are continuously blended parameters.
@@ -538,6 +538,11 @@ avoids the `.tscn` transform trap below.
   the ordinary opaque collision mesh, so trunks block and canopy tops are floors.
   Grass, flowers, shoreline reeds and cave-floor mushrooms are deterministic
   alpha-scissor cross-quads in a third, non-colliding mesh pass.
+  Placement is grounded against the final interpolated overhang/cave surface,
+  not the primary heightmap: the first version left most vegetation floating by
+  the several voxels separating those two surfaces. Accepted candidates now use
+  an allocation-free global lattice sample that is bit-exact with chunk sampling;
+  cave mouths with no surface in the bounded band reject the plant entirely.
   The forest render settled with 667 visible chunk nodes and showed continuous
   tinted land, solid crowns and small-plant cutouts. The one requested 20 s
   walkthrough held **6.9 ms steady-state p95/p99, 7.1 ms max and zero stalls**.

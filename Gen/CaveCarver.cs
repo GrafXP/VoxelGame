@@ -240,6 +240,34 @@ public sealed class CaveCarver
             VoxelConstants.OverhangVerticalWavelengthMeters);
     }
 
+    /// <summary>
+    /// Samples the same globally aligned lattice as <see cref="SampleOverhangs"/>
+    /// without allocating an entire chunk field. Plant placement needs only a
+    /// few accepted X/Z candidates, so eight control points are cheaper there.
+    /// </summary>
+    public float SampleOverhangAt(int wx, int wy, int wz) => SampleGlobal(
+        _overhang,
+        wx,
+        wy,
+        wz,
+        _overhangOctaves,
+        VoxelConstants.OverhangWavelengthMeters,
+        VoxelConstants.OverhangVerticalWavelengthMeters);
+
+    /// <summary>Tests the ordinary cave pair at one global voxel.</summary>
+    public bool IsTunnelAt(int wx, int wy, int wz, float radius)
+    {
+        float first = SampleGlobal(
+            _first, wx, wy, wz, _caveOctaves,
+            VoxelConstants.CaveWavelengthMeters,
+            VoxelConstants.CaveWavelengthMeters);
+        float second = SampleGlobal(
+            _second, wx, wy, wz, _caveOctaves,
+            VoxelConstants.CaveWavelengthMeters,
+            VoxelConstants.CaveWavelengthMeters);
+        return first * first + second * second < radius * radius;
+    }
+
     private TrilinearField Sample(
         Noise noise,
         ChunkKey key,
@@ -268,6 +296,47 @@ public sealed class CaveCarver
 
         return new TrilinearField(values);
     }
+
+    private static float SampleGlobal(
+        Noise noise,
+        int wx,
+        int wy,
+        int wz,
+        int octaves,
+        float horizontalWavelength,
+        float verticalWavelength)
+    {
+        int spacing = VoxelConstants.CaveLatticeVoxels;
+        int x0 = Coords.FloorDiv(wx, spacing) * spacing;
+        int y0 = Coords.FloorDiv(wy, spacing) * spacing;
+        int z0 = Coords.FloorDiv(wz, spacing) * spacing;
+        float tx = (wx - x0) / (float)spacing;
+        float ty = (wy - y0) / (float)spacing;
+        float tz = (wz - z0) / (float)spacing;
+        float metres = VoxelConstants.VoxelSize;
+
+        float At(int dx, int dy, int dz) => noise.Fbm3D(
+            (x0 + dx * spacing) * metres / horizontalWavelength,
+            (y0 + dy * spacing) * metres / verticalWavelength,
+            (z0 + dz * spacing) * metres / horizontalWavelength,
+            octaves,
+            VoxelConstants.TerrainLacunarity,
+            VoxelConstants.TerrainGain);
+
+        float n000 = At(0, 0, 0);
+        float n100 = At(1, 0, 0);
+        float n010 = At(0, 1, 0);
+        float n110 = At(1, 1, 0);
+        float n001 = At(0, 0, 1);
+        float n101 = At(1, 0, 1);
+        float n011 = At(0, 1, 1);
+        float n111 = At(1, 1, 1);
+        float z0Blend = Lerp(Lerp(n000, n100, tx), Lerp(n010, n110, tx), ty);
+        float z1Blend = Lerp(Lerp(n001, n101, tx), Lerp(n011, n111, tx), ty);
+        return Lerp(z0Blend, z1Blend, tz);
+    }
+
+    private static float Lerp(float a, float b, float t) => a + (b - a) * t;
 
     private static void RequireLod0(ChunkKey key)
     {

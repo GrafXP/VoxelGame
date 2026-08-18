@@ -101,6 +101,52 @@ public class PlantTests(ITestOutputHelper output)
         const int targetZ = 0;
         var isolated = new TerrainGenerator(VoxelConstants.WorldSeed);
         HeightCache isolatedColumn = isolated.BuildColumn(targetX, targetZ);
+        var groundChunks = new Dictionary<int, Chunk>();
+        int groundedPlacements = 0;
+        int largestHeightmapCorrection = 0;
+
+        void AssertGrounded(int wx, int wz, int groundY)
+        {
+            int cy = Coords.WorldToChunkAxis(groundY);
+            if (!groundChunks.TryGetValue(cy, out Chunk? chunk))
+            {
+                chunk = isolated.Generate(new ChunkKey(targetX, cy, targetZ), isolatedColumn);
+                groundChunks[cy] = chunk;
+            }
+            VoxelType below = chunk.Get(
+                Coords.WorldToLocalAxis(wx),
+                Coords.WorldToLocalAxis(groundY),
+                Coords.WorldToLocalAxis(wz));
+            Assert.True(below.IsOpaque()
+                     && below is not VoxelType.Trunk and not VoxelType.Leaves,
+                $"plant at ({wx}, {groundY + 1}, {wz}) has {below} beneath it");
+
+            int lx = Coords.WorldToLocalAxis(wx);
+            int lz = Coords.WorldToLocalAxis(wz);
+            largestHeightmapCorrection = Math.Max(
+                largestHeightmapCorrection,
+                Math.Abs(groundY - isolatedColumn.SurfaceY(lx, lz)));
+            groundedPlacements++;
+        }
+
+        int columnMinX = Coords.ChunkToWorldAxis(targetX);
+        int columnMinZ = Coords.ChunkToWorldAxis(targetZ);
+        int columnMaxX = columnMinX + VoxelConstants.ChunkSize - 1;
+        int columnMaxZ = columnMinZ + VoxelConstants.ChunkSize - 1;
+        foreach (TreePlacement tree in isolatedColumn.Plants.Trees)
+        {
+            if (tree.X >= columnMinX && tree.X <= columnMaxX
+                && tree.Z >= columnMinZ && tree.Z <= columnMaxZ)
+            {
+                AssertGrounded(tree.X, tree.Z, tree.GroundY);
+            }
+        }
+        foreach (SmallPlantPlacement plant in isolatedColumn.Plants.SmallPlants)
+        {
+            AssertGrounded(plant.X, plant.Z, plant.GroundY);
+        }
+        Assert.True(groundedPlacements > 0, "the grounding check found no plants");
+
         (TreePlacement Tree, int Y)? intersection = FindTreeIntersection(isolatedColumn);
         Assert.True(intersection.HasValue, "the known forest spawn column contains no tree");
         int targetY = Coords.WorldToChunkAxis(intersection!.Value.Y);
@@ -130,7 +176,9 @@ public class PlantTests(ITestOutputHelper output)
         output.WriteLine($"border tree {shared.Value.Kind} at ({shared.Value.X}, {shared.Value.Z}); "
                        + $"budgets broadleaf {PlantGenerator.QuadBudget(samples[1])}, "
                        + $"conifer {PlantGenerator.QuadBudget(samples[2])}; "
-                       + $"isolated chunk {key} contains {treeVoxels} tree voxels");
+                       + $"isolated chunk {key} contains {treeVoxels} tree voxels; "
+                       + $"{groundedPlacements} plants grounded after corrections up to "
+                       + $"{largestHeightmapCorrection} voxels");
     }
 
     private static (TreePlacement Tree, int Y)? FindTreeIntersection(HeightCache column)

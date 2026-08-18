@@ -58,7 +58,8 @@ public sealed class PlantGenerator
     public PlantLayout BuildColumn(
         int chunkX,
         int chunkZ,
-        Func<int, int, PlantSite> siteAt)
+        Func<int, int, PlantSite> siteAt,
+        Func<int, int, int, int?>? groundAt = null)
     {
         int minX = Coords.ChunkToWorldAxis(chunkX);
         int minZ = Coords.ChunkToWorldAxis(chunkZ);
@@ -76,7 +77,7 @@ public sealed class PlantGenerator
         for (int cellZ = minCellZ; cellZ <= maxCellZ; cellZ++)
         for (int cellX = minCellX; cellX <= maxCellX; cellX++)
         {
-            TreePlacement? candidate = TreeAtCell(cellX, cellZ, spacing, siteAt);
+            TreePlacement? candidate = TreeAtCell(cellX, cellZ, spacing, siteAt, groundAt);
             if (candidate is not TreePlacement tree) continue;
             if (tree.X + pad < minX || tree.X - pad > maxX
                 || tree.Z + pad < minZ || tree.Z - pad > maxZ)
@@ -97,7 +98,7 @@ public sealed class PlantGenerator
         for (int cellX = minSmallX; cellX <= maxSmallX; cellX++)
         {
             SmallPlantPlacement? candidate = SmallPlantAtCell(
-                cellX, cellZ, smallSpacing, siteAt);
+                cellX, cellZ, smallSpacing, siteAt, groundAt);
             if (candidate is SmallPlantPlacement plant
                 && plant.X >= minX && plant.X <= maxX
                 && plant.Z >= minZ && plant.Z <= maxZ)
@@ -254,7 +255,8 @@ public sealed class PlantGenerator
         int cellX,
         int cellZ,
         int spacing,
-        Func<int, int, PlantSite> siteAt)
+        Func<int, int, PlantSite> siteAt,
+        Func<int, int, int, int?>? groundAt)
     {
         int margin = 2;
         int x = cellX * spacing + margin
@@ -275,21 +277,31 @@ public sealed class PlantGenerator
         suitability *= 1f - biome.DesertWeight;
         if (Unit(Hash(cellX, cellZ, 0xC2B2AE35u)) >= suitability) return null;
 
+        int? resolvedGround = groundAt is null
+            ? site.SurfaceY
+            : groundAt(x, z, site.SurfaceY);
+        if (resolvedGround is not int ground
+            || ground <= VoxelConstants.SeaLevelVoxels + VoxelConstants.BeachHeightVoxels)
+        {
+            return null;
+        }
+
         int trunkHeight = 20 + (int)(Unit(Hash(cellX, cellZ, 0x27D4EB2Fu)) * 5f);
-        if (site.SurfaceY + trunkHeight + 8 >= VoxelConstants.WorldHeightVoxels) return null;
+        if (ground + trunkHeight + 8 >= VoxelConstants.WorldHeightVoxels) return null;
         TreeKind kind = biome.TundraWeight + biome.MountainWeight * 0.5f > biome.ForestWeight
             ? TreeKind.Conifer
             : TreeKind.Broadleaf;
 
         return new TreePlacement(
-            cellX, cellZ, x, z, site.SurfaceY, trunkHeight, kind, biome.TintIndex);
+            cellX, cellZ, x, z, ground, trunkHeight, kind, biome.TintIndex);
     }
 
     private SmallPlantPlacement? SmallPlantAtCell(
         int cellX,
         int cellZ,
         int spacing,
-        Func<int, int, PlantSite> siteAt)
+        Func<int, int, PlantSite> siteAt,
+        Func<int, int, int, int?>? groundAt)
     {
         int x = cellX * spacing + (int)(Unit(Hash(cellX, cellZ, 0x165667B1u)) * spacing);
         int z = cellZ * spacing + (int)(Unit(Hash(cellX, cellZ, 0xD3A2646Cu)) * spacing);
@@ -302,8 +314,17 @@ public sealed class PlantGenerator
             && biome.Moisture > 0.55f
             && roll < 0.34f)
         {
+            int? resolvedGround = groundAt is null
+                ? site.SurfaceY
+                : groundAt(x, z, site.SurfaceY);
+            if (resolvedGround is not int ground
+                || ground < VoxelConstants.SeaLevelVoxels - 3
+                || ground > VoxelConstants.SeaLevelVoxels + 1)
+            {
+                return null;
+            }
             return new SmallPlantPlacement(
-                x, z, site.SurfaceY, SmallPlantKind.Reed, biome.TintIndex);
+                x, z, ground, SmallPlantKind.Reed, biome.TintIndex);
         }
 
         if (site.SurfaceY <= VoxelConstants.SeaLevelVoxels + VoxelConstants.BeachHeightVoxels)
@@ -317,10 +338,19 @@ public sealed class PlantGenerator
                     * (1f - biome.DesertWeight);
         if (roll >= cover) return null;
 
+        int? plantGround = groundAt is null
+            ? site.SurfaceY
+            : groundAt(x, z, site.SurfaceY);
+        if (plantGround is not int groundY
+            || groundY <= VoxelConstants.SeaLevelVoxels + VoxelConstants.BeachHeightVoxels)
+        {
+            return null;
+        }
+
         SmallPlantKind kind = Unit(Hash(cellX, cellZ, 0xB55A4F09u)) < 0.12f
             ? SmallPlantKind.Flower
             : SmallPlantKind.Grass;
-        return new SmallPlantPlacement(x, z, site.SurfaceY, kind, biome.TintIndex);
+        return new SmallPlantPlacement(x, z, groundY, kind, biome.TintIndex);
     }
 
     private static IEnumerable<(int X, int Y, int Z, VoxelType Type)> Block(

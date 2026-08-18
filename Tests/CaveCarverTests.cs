@@ -7,6 +7,39 @@ namespace VoxelGame.Tests;
 public class CaveCarverTests(ITestOutputHelper output)
 {
     [Fact]
+    public void DirectGlobalSamplesMatchTheChunkLatticeExactly()
+    {
+        var carver = new CaveCarver(4242);
+        var keys = new[]
+        {
+            new ChunkKey(0, 7, 0),
+            new ChunkKey(-2, 3, 5),
+        };
+
+        foreach (ChunkKey key in keys)
+        {
+            TrilinearField overhang = carver.SampleOverhangs(key);
+            CaveField caves = carver.SampleCaves(key);
+            int baseX = Coords.ChunkToWorldAxis(key.X);
+            int baseY = Coords.ChunkToWorldAxis(key.Y);
+            int baseZ = Coords.ChunkToWorldAxis(key.Z);
+
+            for (int lz = 0; lz < VoxelConstants.ChunkSize; lz += 7)
+            for (int ly = 0; ly < VoxelConstants.ChunkSize; ly += 5)
+            for (int lx = 0; lx < VoxelConstants.ChunkSize; lx += 6)
+            {
+                int wx = baseX + lx;
+                int wy = baseY + ly;
+                int wz = baseZ + lz;
+                Assert.Equal(overhang.Sample(lx, ly, lz),
+                    carver.SampleOverhangAt(wx, wy, wz));
+                Assert.Equal(caves.IsTunnel(lx, ly, lz, VoxelConstants.CaveMouthRadius),
+                    carver.IsTunnelAt(wx, wy, wz, VoxelConstants.CaveMouthRadius));
+            }
+        }
+    }
+
+    [Fact]
     public void TrilinearReconstructionStaysInsideItsControlRange()
     {
         int points = TrilinearField.PointCount;
