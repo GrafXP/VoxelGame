@@ -1,3 +1,4 @@
+using System;
 using Godot;
 
 namespace VoxelGame;
@@ -62,6 +63,7 @@ public partial class DayCycle : Node
     private double _elapsed;
     private float? _forcedWetness;
     private bool _underwater;
+    private float _viewDistanceScale = 1f;
 
     /// <summary>Time of day: 0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset.</summary>
     public float Phase { get; set; } = VoxelConstants.DayStartPhase;
@@ -75,6 +77,8 @@ public partial class DayCycle : Node
 
     /// <summary>Current wetness in <c>[0, 1]</c>. Read by <see cref="Rain"/> and <see cref="CloudLayer"/>.</summary>
     public float Wetness { get; private set; }
+
+    public int ViewDistanceChunks { get; private set; } = VoxelConstants.ViewDistanceChunks;
 
     /// <summary>
     /// Adopts the sun and the environment already in <c>Main.tscn</c> and adds a
@@ -146,6 +150,18 @@ public partial class DayCycle : Node
     {
         Phase = SunPath.Wrap(phase);
         Paused = true;
+        Apply();
+    }
+
+    /// <summary>Keeps clear-weather fog and directional shadows aligned to the live view ring.</summary>
+    public void SetViewDistanceChunks(int chunks)
+    {
+        ViewDistanceChunks = Math.Clamp(
+            chunks,
+            VoxelConstants.MinViewDistanceChunks,
+            VoxelConstants.MaxStreamingDistanceChunks);
+        _viewDistanceScale = ViewDistanceChunks / (float)VoxelConstants.ViewDistanceChunks;
+        _sun.DirectionalShadowMaxDistance = ViewDistanceChunks * VoxelConstants.ChunkWorldSize;
         Apply();
     }
 
@@ -276,8 +292,8 @@ public partial class DayCycle : Node
             _environment.FogMode = Godot.Environment.FogModeEnum.Depth;
             _environment.FogDensity = VoxelConstants.FogMaxDensity;
             _environment.FogLightColor = horizon * (0.4f + 0.6f * skyLight);
-            _environment.FogDepthBegin = Weather.FogDepthBegin(Wetness);
-            _environment.FogDepthEnd = Weather.FogDepthEnd(Wetness);
+            _environment.FogDepthBegin = Weather.FogDepthBegin(Wetness, _viewDistanceScale);
+            _environment.FogDepthEnd = Weather.FogDepthEnd(Wetness, _viewDistanceScale);
         }
     }
 

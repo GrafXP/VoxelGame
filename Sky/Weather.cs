@@ -83,13 +83,29 @@ public sealed class Weather
 
     /// <summary>Where depth fog begins. Rain closes the world in from nearby.</summary>
     public static float FogDepthBegin(float wetness) =>
-        VoxelConstants.FogDepthBeginClear
-        + (VoxelConstants.FogDepthBeginRain - VoxelConstants.FogDepthBeginClear) * wetness;
+        FogDepthBegin(wetness, 1f);
+
+    /// <summary>
+    /// Runtime-view-distance version. Rain keeps its configured near distance,
+    /// unless a short debug view already ends sooner than that.
+    /// </summary>
+    public static float FogDepthBegin(float wetness, float clearDistanceScale)
+    {
+        float clear = VoxelConstants.FogDepthBeginClear * MathF.Max(0.01f, clearDistanceScale);
+        float rain = MathF.Min(VoxelConstants.FogDepthBeginRain, clear);
+        return clear + (rain - clear) * wetness;
+    }
 
     /// <summary>Where depth fog reaches full opacity.</summary>
     public static float FogDepthEnd(float wetness) =>
-        VoxelConstants.FogDepthEndClear
-        + (VoxelConstants.FogDepthEndRain - VoxelConstants.FogDepthEndClear) * wetness;
+        FogDepthEnd(wetness, 1f);
+
+    public static float FogDepthEnd(float wetness, float clearDistanceScale)
+    {
+        float clear = VoxelConstants.FogDepthEndClear * MathF.Max(0.01f, clearDistanceScale);
+        float rain = MathF.Min(VoxelConstants.FogDepthEndRain, clear);
+        return clear + (rain - clear) * wetness;
+    }
 
     /// <summary>
     /// How much of the sun survives the overcast. Not linear in wetness: the

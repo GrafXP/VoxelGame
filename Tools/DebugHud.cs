@@ -21,6 +21,11 @@ public partial class DebugHud : CanvasLayer
     private DayCycle? _day;
     private CloudLayer? _clouds;
     private Label _label = null!;
+    private PanelContainer _settings = null!;
+    private SpinBox _viewDistance = null!;
+    private SpinBox _generationDistance = null!;
+    private bool _syncingDistances;
+    private bool _hudVisible;
     private double _untilRefresh;
 
     public static DebugHud Install(
@@ -61,13 +66,16 @@ public partial class DebugHud : CanvasLayer
         _label.AddThemeConstantOverride("outline_size", 5);
         AddChild(_label);
 
-        _label.Visible = !CommandLine.Unattended || CommandLine.HasFlag(CommandLine.DebugHudFlag);
+        _settings = BuildDistanceSettings();
+        AddChild(_settings);
+
+        SetHudVisible(!CommandLine.Unattended || CommandLine.HasFlag(CommandLine.DebugHudFlag));
         Refresh();
     }
 
     public override void _Process(double delta)
     {
-        if (!_label.Visible) return;
+        if (!_hudVisible) return;
 
         _untilRefresh -= delta;
         if (_untilRefresh > 0.0) return;
@@ -81,9 +89,135 @@ public partial class DebugHud : CanvasLayer
         if (@event is not InputEventKey { Pressed: true, Echo: false } key) return;
         if (key.PhysicalKeycode != Key.F3 && key.Keycode != Key.F3) return;
 
-        _label.Visible = !_label.Visible;
+        SetHudVisible(!_hudVisible);
         _untilRefresh = 0.0;
         GetViewport().SetInputAsHandled();
+    }
+
+    private PanelContainer BuildDistanceSettings()
+    {
+        var panel = new PanelContainer
+        {
+            Name = "StreamingSettings",
+            AnchorLeft = 1f,
+            AnchorRight = 1f,
+            OffsetLeft = -302f,
+            OffsetTop = 10f,
+            OffsetRight = -12f,
+            OffsetBottom = 154f,
+            MouseFilter = Control.MouseFilterEnum.Stop,
+        };
+        panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.025f, 0.035f, 0.055f, 0.88f),
+            BorderColor = new Color(0.25f, 0.36f, 0.52f, 0.9f),
+            BorderWidthLeft = 1,
+            BorderWidthTop = 1,
+            BorderWidthRight = 1,
+            BorderWidthBottom = 1,
+            CornerRadiusTopLeft = 4,
+            CornerRadiusTopRight = 4,
+            CornerRadiusBottomLeft = 4,
+            CornerRadiusBottomRight = 4,
+            ContentMarginLeft = 12f,
+            ContentMarginTop = 8f,
+            ContentMarginRight = 12f,
+            ContentMarginBottom = 8f,
+        });
+
+        var rows = new VBoxContainer();
+        rows.AddThemeConstantOverride("separation", 6);
+        panel.AddChild(rows);
+
+        var title = new Label
+        {
+            Text = "STREAMING DISTANCE",
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        title.AddThemeFontSizeOverride("font_size", 14);
+        title.AddThemeColorOverride("font_color", new Color(0.80f, 0.88f, 1f));
+        rows.AddChild(title);
+
+        var grid = new GridContainer { Columns = 2 };
+        grid.AddThemeConstantOverride("h_separation", 10);
+        grid.AddThemeConstantOverride("v_separation", 5);
+        rows.AddChild(grid);
+
+        grid.AddChild(new Label { Text = "View", MouseFilter = Control.MouseFilterEnum.Ignore });
+        _viewDistance = CreateDistanceBox(
+            VoxelConstants.MinViewDistanceChunks,
+            _world.ViewDistanceChunks,
+            "Visible meshes, fog and shadows");
+        grid.AddChild(_viewDistance);
+
+        grid.AddChild(new Label { Text = "Generation", MouseFilter = Control.MouseFilterEnum.Ignore });
+        _generationDistance = CreateDistanceBox(
+            VoxelConstants.MinGenerationDistanceChunks,
+            _world.GenerationDistanceChunks,
+            "Generated and cached terrain; never below view");
+        grid.AddChild(_generationDistance);
+
+        var hint = new Label
+        {
+            Text = "Esc releases the cursor  ·  1 chunk = 8 m",
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        hint.AddThemeFontSizeOverride("font_size", 12);
+        hint.AddThemeColorOverride("font_color", new Color(0.66f, 0.72f, 0.82f));
+        rows.AddChild(hint);
+
+        _viewDistance.ValueChanged += OnViewDistanceChanged;
+        _generationDistance.ValueChanged += OnGenerationDistanceChanged;
+        return panel;
+    }
+
+    private static SpinBox CreateDistanceBox(double minimum, double value, string tooltip) => new()
+    {
+        CustomMinimumSize = new Vector2(132f, 30f),
+        MinValue = minimum,
+        MaxValue = VoxelConstants.MaxStreamingDistanceChunks,
+        Step = 1.0,
+        Value = value,
+        Rounded = true,
+        AllowGreater = false,
+        AllowLesser = false,
+        Suffix = " chunks",
+        TooltipText = tooltip,
+    };
+
+    private void OnViewDistanceChanged(double value)
+    {
+        if (_syncingDistances) return;
+
+        int view = (int)Math.Round(value);
+        ApplyStreamingDistances(view, Math.Max(_world.GenerationDistanceChunks, view));
+    }
+
+    private void OnGenerationDistanceChanged(double value)
+    {
+        if (_syncingDistances) return;
+
+        int generation = (int)Math.Round(value);
+        ApplyStreamingDistances(Math.Min(_world.ViewDistanceChunks, generation), generation);
+    }
+
+    private void ApplyStreamingDistances(int view, int generation)
+    {
+        _world.SetStreamingDistances(view, generation);
+        _day?.SetViewDistanceChunks(_world.ViewDistanceChunks);
+
+        _syncingDistances = true;
+        _viewDistance.Value = _world.ViewDistanceChunks;
+        _generationDistance.Value = _world.GenerationDistanceChunks;
+        _syncingDistances = false;
+        _untilRefresh = 0.0;
+    }
+
+    private void SetHudVisible(bool visible)
+    {
+        _hudVisible = visible;
+        _label.Visible = visible;
+        _settings.Visible = visible;
     }
 
     private void Refresh()
@@ -100,7 +234,7 @@ public partial class DebugHud : CanvasLayer
         string cameraMode = _player?.Camera.Current == true ? "PLAYER" : "FREECAM";
 
         _text.Clear();
-        _text.Append("VOXELGAME  |  F3 HUD  ·  F camera\n");
+        _text.Append("VOXELGAME  |  F3 HUD  ·  F camera  ·  Esc cursor\n");
         _text.Append($"{fps,3} fps  {frameMs,5:F1} ms  |  {cameraMode}  |  chunk {chunk}\n");
         _text.Append($"pos {position.X,7:F1}  {position.Y,6:F1}  {position.Z,7:F1} m");
 
@@ -130,6 +264,10 @@ public partial class DebugHud : CanvasLayer
         _text.Append($"world   {_world.LoadedColumns} columns  {_world.LoadedChunks} chunks  ");
         _text.Append($"{_world.MeshNodes} chunks/{_world.MeshInstances} mesh instances  ");
         _text.Append($"jobs {_world.PendingJobs}+{_world.PendingResults}\n");
+        _text.Append($"stream  {_world.ViewDistanceChunks} view / {_world.GenerationDistanceChunks} generate / ");
+        _text.Append($"{_world.EvictionDistanceChunks} evict chunks  ");
+        _text.Append($"({_world.ViewDistanceChunks * VoxelConstants.ChunkWorldSize:F0}/");
+        _text.Append($"{_world.GenerationDistanceChunks * VoxelConstants.ChunkWorldSize:F0} m)\n");
         _text.Append($"quads   {_world.OpaqueQuads} opaque + {_world.FluidQuads} water + ");
         _text.Append($"{_world.FoliageQuads} foliage\n");
         _text.Append($"upload  {_world.TotalUploads} made - {_world.TotalEvictions} freed = ");

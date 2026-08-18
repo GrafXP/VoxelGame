@@ -61,6 +61,11 @@ VoxelSize            = 0.25f    // meters
 ChunkSize            = 32       // voxels per axis -> 8 m cube, 32 KB raw
 WorldHeightChunks    = 16       // 512 voxels -> 128 m of vertical world
 ViewDistanceChunks   = 8        // LOD0 radius = 64 m
+GenerationDistanceChunks = 8    // generated/cache radius; may lead view at runtime
+MinViewDistanceChunks = 2
+MinGenerationDistanceChunks = 4 // never smaller than the collision keep ring
+MaxStreamingDistanceChunks = 16 // 128 m cap while every chunk is still LOD0
+StreamingHysteresisChunks = 2   // cache/eviction ring beyond generation
 MeshUploadsPerFrame  = 3        // hard cap - this is your anti-stutter dial
 WorkerThreads        = Environment.ProcessorCount - 2
 
@@ -256,7 +261,16 @@ That is a couple of comparisons per chunk and it makes vertical depth nearly fre
 
 ### Phase 4 — Streaming and threading
 
-The `ChunkManager`: track the player's chunk position, compute the desired set within `ViewDistanceChunks`, diff it against the loaded set, and enqueue load/unload work. Worker threads pull jobs from a priority queue ordered by distance to the player; finished meshes land in a concurrent result queue drained on `_Process` under the per-frame cap.
+The `ChunkManager`: track the player's chunk position, compute the desired set
+within `GenerationDistanceChunks`, diff it against the loaded set, and enqueue
+load/unload work. A separate runtime `ViewDistanceChunks` hides warm generated
+meshes outside the visible disc and drives clear-weather fog plus directional
+shadow reach. F3 exposes both distances as live spin boxes; generation is always
+at least view, both are capped at 16 chunks while the world is full-resolution
+LOD0, and reducing generation preserves the two-chunk eviction hysteresis. Worker
+threads pull jobs from a priority queue ordered by distance to the player;
+finished meshes land in a concurrent result queue drained on `_Process` under the
+per-frame cap.
 
 Uniform chunks short-circuit: no mesh job, no `MeshInstance3D`, no entry in the render set. With the phase 3 height cache this is the majority of the view volume.
 

@@ -9,7 +9,7 @@ namespace VoxelGame;
 
 /// <summary>
 /// Streams chunks around the camera: tracks the player's chunk position, keeps
-/// the columns within <see cref="VoxelConstants.ViewDistanceChunks"/> loaded,
+/// the columns within the runtime generation distance loaded,
 /// evicts what falls out of range, and runs the generate/mesh pipeline on a pool
 /// of worker threads (PLAN.md phase 4).
 ///
@@ -34,23 +34,8 @@ namespace VoxelGame;
 /// </summary>
 public partial class ChunkManager : Node3D
 {
-    /// <summary>Columns are meshed out to here — the view distance proper.</summary>
-    private static readonly int LoadRadius = VoxelConstants.ViewDistanceChunks;
-
-    /// <summary>
-    /// Chunk data, columns and nodes are freed past this. Two chunks of hysteresis
-    /// beyond the load radius keep a player pacing across a boundary from
-    /// rebuilding the same terrain forever, and preserve neighbors while a rim
-    /// chunk is being meshed.
-    /// </summary>
-    private static readonly int EvictRadius = LoadRadius + 2;
-
-    /// <summary>
-    /// A queued job is abandoned only once its request record is evicted too.
-    /// Cancelling one ring earlier used to leave the record alive without a job,
-    /// so returning toward recently visited terrain produced permanent holes.
-    /// </summary>
-    private static readonly int CancelRadius = EvictRadius;
+    private int _viewRadius = VoxelConstants.ViewDistanceChunks;
+    private int _generationRadius = VoxelConstants.GenerationDistanceChunks;
 
     private readonly TerrainGenerator _generator = new();
     private readonly JobQueue _jobs = new();
@@ -137,6 +122,9 @@ public partial class ChunkManager : Node3D
     /// <summary>Queued plus currently executing worker jobs.</summary>
     public int PendingJobs => _jobs.Count + Volatile.Read(ref _activeJobs);
     public int PendingResults => _results.Count;
+    public int ViewDistanceChunks => _viewRadius;
+    public int GenerationDistanceChunks => Volatile.Read(ref _generationRadius);
+    public int EvictionDistanceChunks => GenerationDistanceChunks + VoxelConstants.StreamingHysteresisChunks;
     public long TotalUploads { get; private set; }
     public long TotalEvictions { get; private set; }
 
@@ -198,8 +186,10 @@ public partial class ChunkManager : Node3D
         }
 
         GD.Print($"  Workers : {VoxelConstants.WorkerThreads} threads, "
-               + $"load radius {LoadRadius} chunks ({LoadRadius * VoxelConstants.ChunkWorldSize} m), "
-               + $"evict at {EvictRadius}");
+               + $"view/generate {_viewRadius}/{GenerationDistanceChunks} chunks "
+               + $"({_viewRadius * VoxelConstants.ChunkWorldSize}/"
+               + $"{GenerationDistanceChunks * VoxelConstants.ChunkWorldSize} m), "
+               + $"evict at {EvictionDistanceChunks}");
     }
 
     public override void _Process(double delta)
@@ -222,6 +212,7 @@ public partial class ChunkManager : Node3D
             _focusValid = true;
             RequestColumns(chunkX, chunkZ);
             Evict(chunkX, chunkZ);
+            RefreshRenderVisibility(chunkX, chunkZ);
         }
 
         var focus = new ChunkKey(chunkX, chunkY, chunkZ);
@@ -264,6 +255,37 @@ public partial class ChunkManager : Node3D
     public float SurfaceHeightMeters(float x, float z) =>
         (_generator.SurfaceY(Coords.WorldPosToVoxelAxis(x), Coords.WorldPosToVoxelAxis(z), 0) + 1)
         * VoxelConstants.VoxelSize;
+
+    /// <summary>
+    /// Changes the live LOD0 radii. Generation may extend beyond view so terrain
+    /// is ready before it becomes visible, but never the reverse. Invalid values
+    /// are clamped to the deliberately conservative debug range.
+    /// </summary>
+    public void SetStreamingDistances(int viewChunks, int generationChunks)
+    {
+        int view = Math.Clamp(
+            viewChunks,
+            VoxelConstants.MinViewDistanceChunks,
+            VoxelConstants.MaxStreamingDistanceChunks);
+        int generation = Math.Clamp(
+            generationChunks,
+            VoxelConstants.MinGenerationDistanceChunks,
+            VoxelConstants.MaxStreamingDistanceChunks);
+        generation = Math.Max(generation, view);
+
+        if (_viewRadius == view && GenerationDistanceChunks == generation) return;
+
+        _viewRadius = view;
+        Volatile.Write(ref _generationRadius, generation);
+
+        // Force one desired-set diff even if the camera has not crossed a chunk
+        // boundary. It requests an expanded ring, evicts a reduced one, and
+        // updates visibility on the next process tick.
+        _focusValid = false;
+        GD.Print($"  Streaming: view {view} chunks ({view * VoxelConstants.ChunkWorldSize} m), "
+               + $"generate {generation} ({generation * VoxelConstants.ChunkWorldSize} m), "
+               + $"evict {EvictionDistanceChunks}");
+    }
 
     /// <summary>
     /// Reads the loaded LOD0 voxel containing a world-space position. Missing or
@@ -336,19 +358,20 @@ public partial class ChunkManager : Node3D
     // ---- Main thread: the desired set ----
 
     /// <summary>
-    /// Queues a column job for everything inside the load radius that has not been
-    /// asked for yet.
+    /// Queues a column job for everything inside the generation radius that has
+    /// not been asked for yet.
     ///
     /// The set is a disc, not a square. PLAN.md 6.7 says to load by radius, and a
-    /// square's corners sit 1.41x the view distance away — 90 m of terrain
-    /// generated to fill a 64 m view, for a third more columns than a disc.
+    /// square's corners sit 1.41x the requested distance away, generating a third
+    /// more columns than a disc.
     /// </summary>
     private void RequestColumns(int chunkX, int chunkZ)
     {
-        int radiusSquared = LoadRadius * LoadRadius;
+        int radius = GenerationDistanceChunks;
+        int radiusSquared = radius * radius;
 
-        for (int dz = -LoadRadius; dz <= LoadRadius; dz++)
-        for (int dx = -LoadRadius; dx <= LoadRadius; dx++)
+        for (int dz = -radius; dz <= radius; dz++)
+        for (int dx = -radius; dx <= radius; dx++)
         {
             int distanceSquared = dx * dx + dz * dz;
             if (distanceSquared > radiusSquared) continue;
@@ -368,7 +391,8 @@ public partial class ChunkManager : Node3D
     /// </summary>
     private void Evict(int chunkX, int chunkZ)
     {
-        int limit = EvictRadius * EvictRadius;
+        int evictRadius = EvictionDistanceChunks;
+        int limit = evictRadius * evictRadius;
 
         _evictionScratch.Clear();
         foreach ((ChunkKey key, ChunkRender render) in _rendered)
@@ -412,6 +436,31 @@ public partial class ChunkManager : Node3D
             HorizontalDistanceSquared(UnpackX(packed), UnpackZ(packed), chunkX, chunkZ) > limit);
     }
 
+    /// <summary>
+    /// Keeps generated meshes warm outside the visible disc. Moving the camera or
+    /// changing the view slider only flips Node3D visibility; it does not throw
+    /// away work that is still inside generation distance.
+    /// </summary>
+    private void RefreshRenderVisibility(int chunkX, int chunkZ)
+    {
+        int limit = _viewRadius * _viewRadius;
+        foreach ((ChunkKey key, ChunkRender render) in _rendered)
+        {
+            render.Node.Visible = HorizontalDistanceSquared(
+                key.X, key.Z, chunkX, chunkZ) <= limit;
+        }
+    }
+
+    private bool IsInsideView(int chunkX, int chunkZ)
+    {
+        long packed = Interlocked.Read(ref _focusXZ);
+        if (packed == long.MinValue) return true;
+
+        return HorizontalDistanceSquared(
+            chunkX, chunkZ, UnpackX(packed), UnpackZ(packed))
+            <= _viewRadius * _viewRadius;
+    }
+
     // ---- Main thread: uploads ----
 
     /// <summary>
@@ -427,7 +476,8 @@ public partial class ChunkManager : Node3D
     private void DrainResults(int chunkX, int chunkZ)
     {
         int uploaded = 0;
-        int limit = EvictRadius * EvictRadius;
+        int evictRadius = EvictionDistanceChunks;
+        int limit = evictRadius * evictRadius;
 
         while (uploaded < VoxelConstants.MeshUploadsPerFrame && _results.TryTake(out MeshResult result))
         {
@@ -456,6 +506,7 @@ public partial class ChunkManager : Node3D
         var node = new Node3D
         {
             Name = $"C{key.X}_{key.Y}_{key.Z}",
+            Visible = IsInsideView(key.X, key.Z),
             // The mesher emits unit-cube coordinates; world scale lands here and
             // nowhere else, so this same line serves every LOD level later.
             Transform = new Transform3D(
@@ -839,8 +890,9 @@ public partial class ChunkManager : Node3D
         long packed = Interlocked.Read(ref _focusXZ);
         if (packed == long.MinValue) return true;
 
+        int cancelRadius = GenerationDistanceChunks + VoxelConstants.StreamingHysteresisChunks;
         return HorizontalDistanceSquared(key.X, key.Z, UnpackX(packed), UnpackZ(packed))
-            <= CancelRadius * CancelRadius;
+            <= cancelRadius * cancelRadius;
     }
 
     /// <summary>

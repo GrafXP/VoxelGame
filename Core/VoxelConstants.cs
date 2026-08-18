@@ -24,8 +24,22 @@ public static class VoxelConstants
     /// <summary>Vertical world extent in chunks — 512 voxels, 128 m.</summary>
     public const int WorldHeightChunks = 16;
 
-    /// <summary>LOD0 load radius in chunks — 64 m.</summary>
+    /// <summary>Default LOD0 view radius in chunks — 64 m.</summary>
     public const int ViewDistanceChunks = 8;
+
+    /// <summary>Default generation radius. Kept equal to view distance at startup.</summary>
+    public const int GenerationDistanceChunks = ViewDistanceChunks;
+
+    /// <summary>Runtime range exposed by the F3 streaming controls.</summary>
+    public const int MinViewDistanceChunks = 2;
+    public const int MinGenerationDistanceChunks = 4;
+    public const int MaxStreamingDistanceChunks = 16;
+
+    /// <summary>
+    /// Data survives this far beyond generation distance to prevent rebuild churn
+    /// while the camera crosses a chunk boundary.
+    /// </summary>
+    public const int StreamingHysteresisChunks = 2;
 
     /// <summary>
     /// Hard cap on mesh uploads per frame. The anti-stutter dial (PLAN.md section 4).

@@ -455,6 +455,12 @@ avoids the `.tscn` transform trap below.
   player counters, clock/sun/wetness, streaming queues and mesh accounting,
   collider and cloud build timings, and managed/resident memory. It is visible in
   interactive play and hidden from unattended tools unless `--hud` is supplied.
+  Its upper-right streaming panel has live view- and generation-distance spin
+  boxes (Esc releases the cursor). View independently controls mesh visibility,
+  fog and shadow reach; generation controls requested/cached terrain and may lead
+  view. The UI enforces generation >= view, a collision-safe four-chunk generation
+  minimum and a 16-chunk/128 m full-resolution cap. Any change forces a desired-set
+  diff without requiring the camera to cross a chunk boundary.
 - **Phase 5.2 — Overhangs and caves: done.** 175 tests green. `Noise` now has
   deterministic bounded 3D gradient noise/fBm; `CaveCarver` samples three fields
   on a 4-voxel trilinear lattice. Two broad fields carve on
