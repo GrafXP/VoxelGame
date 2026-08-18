@@ -164,6 +164,34 @@ public static class VoxelConstants
     /// </summary>
     public const float TerrainFeatureAmplitudeMaxVoxels = 80f;
 
+    // ---- Macro landforms ----
+
+    /// <summary>Placement grid for horizon-scale ranges and canyon systems.</summary>
+    public const float MacroLandformCellMeters = 768f;
+
+    /// <summary>Maximum center jitter; leaves non-overlapping compact supports.</summary>
+    public const float MacroLandformJitterMeters = 24f;
+
+    /// <summary>Half-length range for macro features: 480–680 m end to end.</summary>
+    public const float MacroLandformLongRadiusMinMeters = 240f;
+    public const float MacroLandformLongRadiusMaxMeters = 340f;
+
+    /// <summary>Mountain ranges are 140–220 m wide.</summary>
+    public const float MountainRangeShortRadiusMinMeters = 70f;
+    public const float MountainRangeShortRadiusMaxMeters = 110f;
+
+    /// <summary>Grand canyons are 120–180 m wide, including their outer rims.</summary>
+    public const float GrandCanyonShortRadiusMinMeters = 60f;
+    public const float GrandCanyonShortRadiusMaxMeters = 90f;
+
+    /// <summary>Mountain lift is 35–50 m before biome affinity/headroom limiting.</summary>
+    public const float MountainRangeAmplitudeMinVoxels = 140f;
+    public const float MountainRangeAmplitudeMaxVoxels = 200f;
+
+    /// <summary>Canyon depth is 22.5–37.5 m before the dry-floor limit.</summary>
+    public const float GrandCanyonDepthMinVoxels = 90f;
+    public const float GrandCanyonDepthMaxVoxels = 150f;
+
     /// <summary>
     /// Voxels of soil above stone — the topmost is grass (or sand), the rest dirt.
     /// Also the safety margin in <see cref="HeightCache.Classify"/>: a chunk is

@@ -216,6 +216,7 @@ Gen/
   HeightCache.cs       per-column heightmap + min/max + ChunkFill  (engine-free)
   CaveCarver.cs        trilinear 3D lattices + sound tunnel interval bound  (engine-free)
   TerrainFeatures.cs   compact plateaus/basins/ridges/terraces  (engine-free)
+  MacroLandforms.cs    winding mountain ranges + terraced grand canyons  (engine-free)
   BiomeTable.cs        climate/relief fields -> fourteen blended biomes  (engine-free)
   PlantGenerator.cs    padded hashed placement + coarse solid trees  (engine-free)
   TerrainGenerator.cs  GetHeight(wx,wz,lod), BuildColumn, Generate  (engine-free)
@@ -495,6 +496,15 @@ avoids the `.tscn` transform trap below.
   16.4 ms and zero frames over 33 ms. The one requested post-fix walkthrough held
   the same 6.9 ms steady-state p99 with zero stalls and 767 live mesh nodes, still
   inside the risk register's expected 600–1,100 range.
+  A second `MacroLandforms` pass handles the scale the local primitives cannot:
+  deterministic 480–680 m winding mountain chains and grand-canyon corridors on
+  a non-overlapping 768 m placement grid. Ranges are 140–220 m wide with 35–50 m
+  of peak-modulated lift. Canyons are 120–180 m rim-to-rim; they uplift their rim
+  plateau before four short smooth step transitions descend through broad benches
+  to a narrow river channel, so their dry walls retain 22.5–37.5 m of relief even
+  around the world's ordinary 64 m elevation. World ceiling, dry-floor and biome
+  affinity limits stay continuous, and a focused regression covers deterministic
+  variety, dimensions, core relief and the eight-voxel classifier slope margin.
 - **Phase 5.3 — Water: done.** 186 tests green. `VoxelType` behavior is now an
   explicit `IsOpaque` / `IsCollidable` / `IsFluid` flag table: terrain owns all
   opaque collision, clouds are opaque but non-colliding, and water is fluid only.

@@ -20,6 +20,7 @@ public sealed class TerrainGenerator
     private readonly BiomeTable _biomes;
     private readonly PlantGenerator _plants;
     private readonly TerrainFeatures _features;
+    private readonly MacroLandforms _macroLandforms;
     private readonly CaveCarver _carver;
 
     public TerrainGenerator(int seed = VoxelConstants.WorldSeed)
@@ -35,6 +36,7 @@ public sealed class TerrainGenerator
         _biomes = new BiomeTable(seed);
         _plants = new PlantGenerator(seed ^ unchecked((int)0xD1B54A35u));
         _features = new TerrainFeatures(seed ^ unchecked((int)0x9E3779B9u));
+        _macroLandforms = new MacroLandforms(seed ^ unchecked((int)0x94D049BBu));
         _carver = new CaveCarver(seed);
     }
 
@@ -500,6 +502,12 @@ public sealed class TerrainGenerator
                     out _);
             voxels = TerrainFeatures.ApplyHeight(feature, shape, support, voxels, anchor);
         }
+
+        // Ranges and canyon systems are a separate, horizon-scale layer. Apply
+        // them last so the 96 m local landmarks add detail without flattening
+        // the much broader silhouette.
+        if (_macroLandforms.TrySample(mx, mz, out MacroLandformSample macro))
+            voxels = MacroLandforms.ApplyHeight(macro, voxels, biome);
 
         // Leave a voxel of floor and a voxel of sky, so no column is ever bottomless
         // or pokes through the top of the world.

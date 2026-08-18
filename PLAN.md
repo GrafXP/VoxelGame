@@ -127,6 +127,17 @@ TerrainFeatureRadiusMinMeters = 20f
 TerrainFeatureRadiusMaxMeters = 32f
 TerrainFeatureAmplitudeMinVoxels = 40f   // 10 m localized relief
 TerrainFeatureAmplitudeMaxVoxels = 80f   // 20 m localized relief
+MacroLandformCellMeters = 768f           // separate horizon-scale placement grid
+MacroLandformLongRadiusMinMeters = 240f  // 480–680 m end-to-end corridors
+MacroLandformLongRadiusMaxMeters = 340f
+MountainRangeShortRadiusMinMeters = 70f  // 140–220 m wide
+MountainRangeShortRadiusMaxMeters = 110f
+MountainRangeAmplitudeMinVoxels = 140f   // 35–50 m lift
+MountainRangeAmplitudeMaxVoxels = 200f
+GrandCanyonShortRadiusMinMeters = 60f    // 120–180 m rim-to-rim
+GrandCanyonShortRadiusMaxMeters = 90f
+GrandCanyonDepthMinVoxels = 90f          // 22.5–37.5 m terraced cut
+GrandCanyonDepthMaxVoxels = 150f
 
 // 5.3 - water
 WaterAlpha             = 0.55f
@@ -477,6 +488,17 @@ surface and that fraction was measured.
 > eight-voxel slope margin remains green, while the walkability census deliberately
 > permits a 0.416% tail above the player's step allowance—cliffs are terrain, not
 > a movement-system failure.
+>
+> `MacroLandforms` is a second, deliberately slower placement layer for forms
+> that must dominate the horizon rather than one clearing. Its compact,
+> hash-jittered 768 m cells place 480–680 m winding corridors. Mountain chains
+> are 140–220 m wide, rise 35–50 m where world headroom permits, and modulate
+> their crest into connected peaks and saddles. Grand canyons are 120–180 m
+> rim-to-rim: their envelope first uplifts a plateau so the average-height world
+> has enough dry vertical room, then four smooth step functions cut walls and
+> broad benches down to a narrow river channel. Both profiles blend through zero
+> at their compact support, remain continuous across placement cells, and are
+> applied after local landmarks so those details do not flatten the macro shape.
 
 The first phase where the world stops being a heightfield, and therefore the
 first phase that can undo phase 3's economics. Phase 3 is cheap because
