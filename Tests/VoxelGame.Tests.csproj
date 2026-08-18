@@ -27,6 +27,9 @@
     <Compile Include="../Gen/Noise.cs" Link="Gen/Noise.cs" />
     <Compile Include="../Gen/HeightCache.cs" Link="Gen/HeightCache.cs" />
     <Compile Include="../Gen/TerrainGenerator.cs" Link="Gen/TerrainGenerator.cs" />
+    <Compile Include="../Sky/SunPath.cs" Link="Sky/SunPath.cs" />
+    <Compile Include="../Sky/Weather.cs" Link="Sky/Weather.cs" />
+    <Compile Include="../Sky/CloudField.cs" Link="Sky/CloudField.cs" />
     <Compile Include="../World/ChunkJob.cs" Link="World/ChunkJob.cs" />
     <Compile Include="../World/CollisionRing.cs" Link="World/CollisionRing.cs" />
     <Compile Include="../Player/PlayerMotion.cs" Link="Player/PlayerMotion.cs" />

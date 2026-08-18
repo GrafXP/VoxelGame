@@ -12,6 +12,10 @@ namespace VoxelGame;
 /// <item><c>--fly &lt;seconds&gt;</c> — fly the camera in a straight line and report frame times.</item>
 /// <item><c>--walk &lt;seconds&gt;</c> — walk the player over terrain and report what happened to them.</item>
 /// <item><c>--freecam</c> — no player; the free-fly camera drives, as in phases 0–4.</item>
+/// <item><c>--time &lt;0..1&gt;</c> — freeze the day cycle at a phase (0 midnight, 0.5 noon).</item>
+/// <item><c>--daycycle &lt;n&gt;</c> — render n shots across one day into <c>--shot</c>'s directory.</item>
+/// <item><c>--wetness &lt;0..1&gt;</c> — force the weather, so rain can be photographed on demand.</item>
+/// <item><c>--yaw &lt;degrees&gt;</c> — aim the player's view, so a directional effect can be pointed at.</item>
 /// </list>
 /// </summary>
 public static class CommandLine
@@ -20,13 +24,34 @@ public static class CommandLine
     public const string FlyFlag = "--fly";
     public const string WalkFlag = "--walk";
     public const string FreecamFlag = "--freecam";
+    public const string TimeFlag = "--time";
+    public const string DayCycleFlag = "--daycycle";
+    public const string WetnessFlag = "--wetness";
+    public const string YawFlag = "--yaw";
 
     /// <summary>
     /// True when a debug tool is driving. Nothing may grab the real mouse cursor
     /// in that case — an unattended run that captures the pointer is a run that
     /// has taken the machine hostage.
     /// </summary>
-    public static bool Unattended => HasFlag(ShotFlag) || HasFlag(FlyFlag) || HasFlag(WalkFlag);
+    public static bool Unattended =>
+        HasFlag(ShotFlag) || HasFlag(FlyFlag) || HasFlag(WalkFlag) || HasFlag(DayCycleFlag);
+
+    /// <summary>
+    /// Time of day an unattended run should be pinned to.
+    ///
+    /// Not cosmetic. The A/B diff workflow in CLAUDE.md compares two renders pixel
+    /// by pixel to check anything low-contrast, and a sun that moved between them
+    /// makes every pixel differ. A moving sun would also leave <c>--fly</c> and
+    /// <c>--walk</c> measuring a slightly different scene on every run.
+    /// </summary>
+    public static bool TryGetFrozenPhase(out float phase)
+    {
+        if (TryGetFloat(TimeFlag, out phase)) return true;
+
+        phase = VoxelConstants.UnattendedPhase;
+        return Unattended;
+    }
 
     public static bool HasFlag(string flag)
     {

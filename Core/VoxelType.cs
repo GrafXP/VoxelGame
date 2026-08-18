@@ -10,6 +10,15 @@ public enum VoxelType : byte
     Dirt = 2,
     Grass = 3,
     Sand = 4,
+
+    /// <summary>
+    /// Never appears in a world chunk. The cloud deck lives outside the voxel
+    /// grid (PLAN.md phase 5.1) but is built from a <see cref="Chunk"/> and run
+    /// through the ordinary mesher, so it needs a material to shade — this is
+    /// that material, and it is the whole cost of reusing the mesher rather than
+    /// writing a second one.
+    /// </summary>
+    Cloud = 5,
 }
 
 public static class VoxelTypeExtensions

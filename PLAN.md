@@ -9,7 +9,7 @@ A Minecraft-like voxel world at 4x the resolution: engine, terrain generator, pl
 | **Toolchain** | .NET SDK 10.0.203 (runtimes 8.0.26, 9.0.15, 10.0.7 present) |
 | **Voxel size** | 0.25 m |
 | **Chunk** | 32³ voxels = 8 m cube |
-| **Phases** | 0 – 7, then LOD (section 6) |
+| **Phases** | 0 – 5, then 5.1 – 5.4, then 6 – 7, then LOD (section 6) |
 
 ---
 
@@ -44,6 +44,11 @@ These are the calls that are expensive to reverse later. Each one trades somethi
 | Player collision | `CharacterBody3D` + trimesh, near chunks only | Fastest route to "I can walk on it," and rigidbodies/props drop in later for free. Build shapes only within ~3 chunks. | Custom swept-AABB (see risks) |
 | Edit targeting | DDA voxel raycast | Returns the exact voxel *and* the exact face normal for placement, works past the collision radius, unaffected by mesh seams. | Physics raycast against trimesh |
 | Persistence | Per-chunk edit deltas | Terrain is deterministic, so save only what the player changed: `index -> value`. Regenerate and replay on load. | Serializing full chunks |
+| Clouds | Own grid, outside the chunk data | They move. As voxels, every cloud column stops being uniform air, re-meshes on every drift step, and ends up in phase 7's edit deltas as terrain nobody touched. | Cloud voxels in the world; sky-shader clouds |
+| Caves | Heightmap carved by a 3D field on an interpolated lattice | Keeps `HeightCache` classification, so phase 3's underground skip survives, and takes 45x fewer noise samples than per-voxel 3D. | Full 3D density terrain; per-voxel 3D noise |
+| Water | A voxel type with its own mesh pass | A global sea-level plane can never hold a lake, a pool or a flooded cave mouth — each becomes a hand-built exception. A type is one enum entry and one pass. | Single sea-level quad; fluid simulation |
+| Structures | Deterministic padded-column scan | Generation must stay a pure function of `(seed, key)`: ten workers, arbitrary order, constant eviction, and phase 7 replays deltas over a regenerated world. | Deferred writes into whichever neighbors are loaded |
+| Biomes | Blend terrain *parameters*; switch nothing | Selecting a different height function per biome puts a cliff on every border. Blending weights is continuous by construction and costs a few multiplies per column. | Per-biome height functions chosen by type |
 
 ---
 
@@ -62,6 +67,61 @@ WorkerThreads        = Environment.ProcessorCount - 2
 // LOD - see section 6. Leave at 1 until after phase 5, then raise to 4.
 LodLevels            = 1        // 4 -> voxels of 0.25/0.5/1/2 m, 512 m total reach
 LodFadeOverlap       = 0.10f    // ring fraction where both levels draw during cross-fade
+```
+
+Phases 5.1 – 5.4 add these. Same rule: one file, nothing hardcoded elsewhere.
+
+```csharp
+// 5.1 - sky, weather.  BUILT: these are the values it shipped with.
+SecondsPerDay          = 1200     // 20 min, same as Minecraft
+SunPeakEnergy          = 1.1f
+MoonPeakEnergy         = 0.10f
+SunArcTilt             = -0.35f   // leans the arc toward the camera's default facing
+SunHorizonFade         = 0.12f    // sin(elev) where the sun is full strength and starts casting
+SunHorizonBelow        = 0.10f    // ...and how far BELOW the horizon it still lights. See 5.1.
+TwilightBand           = 0.25f    // sky/glow/warmth band either side of the horizon
+ShadowMaxDistance      = 64f      // = view distance, not Godot's 100 m default
+WeatherPeriodSeconds   = 480f
+WeatherWetThreshold    = 0.62f    // both set from the field's MEASURED percentiles,
+WeatherWetFull         = 0.78f    // not from its nominal [0,1] range - see 5.1
+CloudAltitudeMeters    = 96f      // terrain peaks near 52 m
+CloudVoxelMeters       = 4.0f     // 16x VoxelSize - sized for the deck's reach, see 5.1
+CloudTileRadius        = 2        // 5x5 tiles of 128 m = 640 m across
+CloudThresholdClear    = 0.56f    // -> 26% of sky covered (measured)
+CloudThresholdRain     = 0.42f    // -> 81% (measured)
+CloudDensityFull       = 0.76f    // measured ceiling, not 1.0 - see 5.1
+CloudDriftMetersPerSec = 1.5f
+RainParticles          = 5000
+RainFallSpeed          = 15f
+RainBoxMeters          = 20f      // lifetime = box height / fall speed, no longer
+RainDropWidthMeters    = 0.015f   // NOT 0.04 - rain falls through the camera, see 5.1
+
+// There is deliberately no ambient-light constant. `ambient_light_energy` is inert
+// while `ambient_light_sky_contribution` is 1.0 (measured), so the ambient level IS
+// the sky's brightness and the day cycle controls it by recoloring the sky.
+
+// 5.2 - overhangs and caves
+CaveLatticeVoxels      = 4        // 9^3 samples per chunk instead of 32^3
+CaveWavelengthMeters   = 48f
+CaveThreshold          = 0.12f    // carve where BOTH fields are inside it -> tunnels, not blobs
+CaveCeilingVoxels      = 8        // >= SoilDepthVoxels, or caves open into grass fields
+CaveFloorVoxels        = 8
+OverhangBandVoxels     = 12       // bounded, so HeightCache.Classify survives
+
+// 5.3 - water
+WaterAlpha             = 0.55f
+UnderwaterFogDensity   = 0.06f
+SwimSpeed              = 3.0f
+BuoyancySpeed          = 2.0f
+WaterGravityScale      = 0.25f
+
+// 5.4 - biomes and plants
+BiomeWavelengthMeters  = 1024f    // a biome must be larger than the view distance
+BiomeTintSteps         = 16       // quantized, or the greedy merge key stops matching
+PlantSpacingMeters     = 6f
+MaxPlantRadiusVoxels   = 12       // sets the padded scan: 56^2 columns, not 32^2
+FoliageLatticeVoxels   = 4        // canopy snapped to 1 m
+TreeQuadBudget         = 500      // asserted by a test, not aspirational
 ```
 
 At these numbers a full view volume is 17×17 columns × 16 vertical = ~4,600 chunk slots, of which only the few hundred that actually straddle the terrain surface get meshed and drawn. Everything else is a single byte of "all air" or "all stone."
@@ -97,6 +157,8 @@ Chunks that are uniform (all air, all stone) skip stages 2–5 entirely. They ha
 Strictly sequential — each phase ends at something you can see or walk on, and the next one depends on it. Do not start phase *n+1* until the "Done when" of phase *n* is literally true on screen.
 
 Four items below are marked **[LOD-ready]**. They cost about half an hour total now and save days of rewriting when section 6 lands. Do not skip them.
+
+**Phases 5.1 – 5.4 are the world, not the engine.** They sit between the player and world modification because none of them changes the shape of the chunk pipeline — but each one adds voxel types, mesh passes and generation stages that phase 6's dirty propagation would otherwise have to be extended for, four separate times. Building them first means the edit path gets written once, against the finished voxel model. They are also where the 0.25 m constraint from section 1 bites hardest after meshing itself: a lacy tree canopy or a per-voxel 3D cave field will each cost more than everything built so far, and the phases below are largely about not paying that.
 
 ### Phase 0 — Toolchain proof
 
@@ -179,6 +241,430 @@ Spawn safety: raycast down from high above the spawn point and drop the player o
 > ⚠️ **Watch:** this is where quarter-meter voxels first bite. See the risk register on `move_and_slide` jitter over trimesh seams.
 
 > **Done when:** you can walk over hills, jump, and never fall through a chunk boundary.
+
+### Phase 5.1 — Sky, weather and the day cycle
+
+Nothing in this phase touches the voxel data, the pipeline or the mesher's
+output. That is the point of putting it first: it is the one block of world
+building that cannot destabilize anything already measured, and it gives every
+later phase a lit, moving world to be verified against.
+
+**The day cycle.** `Sky/DayCycle.cs` drives everything off one phase value in
+`[0, 1)`: the `DirectionalLight3D` rotation, its energy and color, the three
+`ProceduralSkyMaterial` colors, and the environment's fog color and ambient
+energy. The sun's transform in `Main.tscn` stops being authoritative and becomes
+the noon reference.
+
+> ⚠️ **Watch — this was the phase's flagship bug.** A `Sky`'s radiance map is baked
+> **once** unless you set `sky.ProcessMode = Realtime`, and with a Sky ambient
+> source that map is what lights the world. Recoloring the sky therefore recolors
+> the *background* and leaves the terrain lit by the sky as it looked on frame one:
+> midnight rendered as a black sky over a brightly sunlit landscape. It is
+> invisible in any single still frame taken at one time of day, which is exactly
+> what the contact sheet below exists to catch.
+
+> ⚠️ **Watch:** `ambient_light_energy` is **inert** in this project and always has
+> been — with `ambient_light_source = Sky` and `ambient_light_sky_contribution` at
+> its default of 1.0, Godot ignores it (measured: an 11x change moved a render by
+> 0.026 of 765 per pixel). **The ambient level is the sky's brightness**, so the day
+> cycle controls it by recoloring the sky and there is no energy dial to reach for.
+> The corollary matters for 5.2: "raise the ambient to light the caves" is not a
+> thing that can be done.
+
+Hold the sun's **shadow** off near the horizon — a directional light at a glancing
+angle rakes shadows across the entire world and the acne is spectacular — but do
+**not** hold back its light for the same reason. Zeroing the energy at elevation 0
+is the obvious reading of "fade in at the horizon" and it makes sunrise the worst
+minute of the day: with nothing warm lighting the ground, the terrain is lit only
+by a blue-purple zenith while the fog takes its color from a bright orange horizon,
+and the world comes out *blue under an orange sky*. Let the energy band straddle the
+horizon (~40% at touchdown) and gate only the shadow.
+
+Give the night its own second `DirectionalLight3D` at 180° with a low, cool energy
+rather than recoloring the sun through zero — and give it its *own* curve, not the
+sun's mirrored: the moon is at the sun's antipode, so a straddling band would light
+the world twice through every sunrise and sunset. Set
+`DirectionalShadowMaxDistance` to the view distance (64 m), not Godot's 100 m
+default, or a third of the shadow map is spent past the fog.
+
+Two more places where a nominal range is not the real one, and both look like
+taste until measured. The **weather** field and the **cloud density** field are
+gradient noise, which never approaches its nominal extremes: normalizing either
+against a ceiling of 1 caps the world's heaviest storm at half strength and leaves
+the thickest clouds unreachable. Set both bands off measured percentiles.
+
+**You cannot verify a 20-minute cycle by watching it.** Two additions to the
+`Tools/` surface, in the same spirit as `--shot` and `--walk`:
+
+- `-- --time <0..1>` freezes the cycle at a phase.
+- `-- --daycycle <n> <dir>` renders `n` shots at even phases across one day, so a
+  sunrise is checked as a contact sheet instead of by staring out of a window.
+
+> ⚠️ **Watch:** `--shot` must **pin the cycle to a fixed phase** unless `--time`
+> overrides it. The A/B diff workflow in CLAUDE.md compares two renders pixel by
+> pixel; a sun that moved between them makes every pixel differ, and the whole
+> verification technique stops working.
+
+**Clouds are blocky, greedy-meshed, and deliberately outside the voxel grid.**
+They move — and in the chunk data that means every cloud column stops being
+uniform air, gets streamed, gets re-meshed on every drift step, and eventually
+lands in phase 7's edit deltas as terrain the player never touched. A separate
+`Sky/CloudLayer.cs` owning its own buffers costs one class and disturbs nothing.
+
+Build the slab as a `ChunkSize`-shaped buffer, a few voxels thick, thresholded
+from 2D noise, and run it through `PaddedSnapshot` and `GreedyMesher`
+**unchanged** — same AO, same merge, same code path, blocky clouds for free.
+Drift is a **transform, not a re-mesh**: keep a 3×3 treadmill of tiles around the
+player and re-tile only when it crosses a boundary.
+
+**This is a free rehearsal for section 6.** The cloud voxel is 4 m — 16x
+`VoxelSize` — and the only thing in the project that knows is the
+`MeshInstance3D` transform. If the mesher needs so much as a flag to draw clouds
+at a coarser scale, section 6.2's whole premise is wrong, and it is enormously
+cheaper to discover that here than three phases into LOD. (It did not: the mesher
+was untouched.)
+
+Size the deck by **reach**, not by looks. From eye level the deck only enters the
+frame at a horizontal distance of `(altitude - eye) / tan(halfFovY)` — about 160 m
+at 96 m altitude — so a deck that stops short of that is a deck the player never
+sees, which is what a 320 m deck of 2 m voxels did. Doubling the voxel doubles the
+tile, and therefore the reach, *at the same draw-call count*: 4 m voxels give 640 m
+across and 25 nodes, where widening the treadmill to r=3 would have cost 49.
+
+Mesh the tiles **off the main thread**, split where section 4 splits the world
+pipeline. The greedy sweep costs the same ~7 ms on a three-voxel cloud slab as on a
+full terrain chunk — it is 3 axes × 33 planes × 1024 cells whatever the content —
+and 25 of those on the main thread is 25 hitching frames on every rebuild.
+Generation and the snapshot stay on the main thread (~1 ms together); the snapshot
+is a private immutable copy the moment it is built, so the worker shares nothing.
+
+Keep clouds **opaque** for now. A translucent blocky mesh at altitude sorts per
+object against the terrain and against itself, and transparency is a fight phase
+5.3 already has to have. No cloud shadows either: at `CloudAltitudeMeters` the
+shadow frustum would have to cover roughly twice the view distance, spending the
+shadow map on sky to get a soft grey band on the ground.
+
+**Rain is `GPUParticles3D` in a box that follows the camera**, drawing a small
+elongated `BoxMesh` — blocky rain, literally. Three 4.7.1 specifics that each
+cost an afternoon:
+
+- **`LocalCoords` must be `false`.** With it true, in-flight particles are glued
+  to the emitter, so the rain travels with the player instead of falling past
+  them. It looks like the world is moving, not the weather.
+- **Set `VisibilityAabb` explicitly**, sized to the emission box. The editor's
+  "generate visibility AABB" is not available from code, and the default is
+  derived from the emitter node — so the rain vanishes the moment you look up.
+- **Lifetime = box height ÷ fall speed.** Anything longer and rain keeps falling
+  below the world in a column the player drags around.
+
+And one thing that is not an engine gotcha at all, just geometry nobody thinks
+about: **rain falls through the camera**, so the nearest drops are centimeters away
+and subtend a fixed *angle*. A drop 0.04 m wide passing 0.5 m from the eye is 70
+pixels of solid white at 720p — the first attempt looked like falling marble
+pillars. 0.015 m reads as a streak. Emit into a narrower box too (20 m, not 32):
+drops that thin are invisible past ~15 m, so a wider box spends its particles on
+rain nobody can see and leaves the rain you can see looking sparse.
+
+Gate emission on one `SurfaceHeightMeters(x, z)` lookup per frame against the
+camera's Y. One lookup, and it is what stops rain from falling through the roof
+of every phase 5.2 cave.
+
+**Weather is one value, not three effects.** `Sky/Weather.cs` runs a slow 1D
+noise over time into a wetness in `[0, 1]` that simultaneously raises cloud
+coverage, drops sun energy, lifts fog density and starts the emitter. Driving all
+four from one number is the entire difference between "it is raining" and "three
+unrelated things switched on."
+
+Fold in the known cosmetic defect from phase 4 while the lighting is open:
+`VoxelPalette` Sand has a max channel of 0.84 against 0.56 for everything else,
+so beaches clip to near-white — and a day cycle multiplying light energy through
+noon makes it worse. Fix the color, not the material rule; sand is 17.8% of the
+surface and that fraction was measured.
+
+> **Done when:** you can watch a sunrise as a contact sheet, blocky clouds drift
+> overhead and read as clouds from the ground, rain starts and stops on its own
+> and does not fall indoors — and `--fly 60` returns the same percentiles as
+> phase 4.
+>
+> **Built.** See CLAUDE.md phase status for the numbers. Both bugs worth
+> remembering were invisible in a single still frame and obvious the moment twelve
+> of them were laid side by side: the stale sky radiance, and the sun that stopped
+> lighting the world at the exact moment a sunrise becomes interesting.
+
+### Phase 5.2 — Overhangs and caves
+
+The first phase where the world stops being a heightfield, and therefore the
+first phase that can undo phase 3's economics. Phase 3 is cheap because
+`HeightCache` decides whole chunks without touching a voxel — 286 uniform air +
+74 uniform stone against 40 meshed, so 10% of the volume does any work. Naive 3D
+noise invalidates every one of those decisions and costs 32x the samples on top.
+Almost every design choice below exists to keep that census.
+
+**Keep the 2D heightmap as the primary driver.** The surface stays `GetHeight`.
+3D noise only *carves*, and — inside a bounded band — *bulges*. That keeps
+`Classify` meaningful, keeps the phase 3 metrics comparable, gives phase 5.3 a
+one-line definition of where water goes, and makes "caves at LOD0 only" (6.5)
+fall out with no extra machinery.
+
+**Carve on an interpolated lattice, not per voxel.** Sample the cave field on a
+4-voxel lattice — 9³ = 729 samples per chunk against 32,768, a **45x saving** —
+and trilinearly interpolate between the corners. Cave features are meters across;
+per-voxel 3D noise at 0.25 m buys a marginally less regular wall for 45x the
+generation cost. This is exactly the argument in 6.6, arriving one phase early.
+
+**The lattice's min and max are the new `HeightCache`.** Build the 9³ lattice
+first and reduce it before writing a single voxel:
+
+- `min` on the solid side of the threshold → no cave anywhere in this chunk → it
+  stays uniform stone, never allocates, never meshes. This is what preserves the
+  phase 3 census, and most underground chunks take this branch.
+- `max` on the carved side → the whole chunk is hollow → uniform air.
+- Anything else does real work.
+
+> ⚠️ **Watch:** this bound is only valid because the reconstruction is
+> **trilinear**. Interpolating between lattice corners never leaves the range of
+> those corners, so the min/max genuinely bounds the field. A smoother cubic
+> filter overshoots its control points, the bound quietly becomes a lie, and you
+> get holes in chunks that were classified solid — a bug that will look like a
+> meshing fault and is not one.
+
+**Two fields, not one — tunnels rather than swiss cheese.** A single field
+thresholded near an extreme gives disconnected blobs. Two decorrelated fields,
+carving only where *both* are near zero, gives the intersection of two surfaces,
+which is a curve: a connected tunnel network you can actually walk through. Two
+evaluations per lattice point, and after the lattice saving that is still ~20x
+cheaper than one evaluation per voxel.
+
+**Overhangs are a bounded band, on purpose.** Add a 3D term to the surface test
+only within ±`OverhangBandVoxels` of `GetHeight`. Bounded means `Classify` needs
+its margins widened by the band amplitude and nothing else changes. An unbounded
+3D density surface means no heightmap, no classification, and the full 32x
+generation cost — which is the trade phase 3 refused, and it should stay refused
+until there is measured frame time to spend on it.
+
+**Leave the surface alone.** Keep at least `SoilDepthVoxels` of clearance below
+the surface free of caves, and a floor near bedrock. Without the ceiling margin,
+caves open into grass fields as holes with dirt walls, and — more seriously —
+`Classify`'s stone margin stops being sound, which is an invariant
+`TerrainGeneratorTests` currently asserts.
+
+Three consequences to **check rather than assume**, because all three are already
+instrumented:
+
+- `StepHeightMeters = 0.8` was chosen against the measured terrain, and CLAUDE.md
+  names terrain shaping as the one thing that should trigger a re-check.
+  `TerrainWalkabilityTests` histograms the rise a walker meets over one probe
+  length; overhangs change that distribution. Re-run it and re-decide the number.
+- **`Walkthrough`'s footing metric compares the feet against `GetHeight`.** In a
+  cave the feet are legitimately 20 m below it, so the walk test will report the
+  player has fallen out of the world every time they go underground. It has to
+  become "feet against the topmost solid voxel actually generated in this column."
+- Spawn rides a raycast down onto the first real body, which lands it on a cave
+  roof rather than inside the cave. That is correct; no change needed.
+
+> ⚠️ **Watch:** caves will look flat and boring, and **the fix is not ambient
+> light.** Ambient is 0.35 because that is what makes baked AO read at the
+> surface; raising it to light the caves flattens the entire world above ground.
+> Propagated light (section 9) is the real answer, and this phase is the argument
+> for promoting it. A player-mounted `OmniLight3D` is a four-line stopgap and
+> should be labeled as one.
+
+Caves generate at LOD0 only (6.5), so a cave mouth visible at 70 m will vanish
+when its chunk swaps level. Known, accepted, and cheap to live with — it is a
+hole in a hillside at distance.
+
+> **Done when:** you can walk into a hillside and come out somewhere else; the
+> chunk census still reports the large majority of underground chunks uniform
+> without allocating; and the phase 4 flythrough percentiles are unchanged.
+
+### Phase 5.3 — Water
+
+**Water is a voxel type, not a plane.** A single global quad at sea level is
+twenty minutes of work and is genuinely the right answer for an ocean — but it
+can never hold a lake in a hollow, a pool on a plateau, or a flooded cave mouth,
+and every one of those becomes a hand-built exception. A voxel type is one enum
+entry and one meshing pass, and everything else follows.
+
+**Solidity has to become a table first.** `IsSolid` is currently
+`type != VoxelType.Air`, and water breaks it three ways simultaneously: it does
+not collide, it does not occlude the terrain behind it, and it *does* occlude
+itself. Replace the single predicate with flags:
+
+| | Air | Stone / Dirt / Grass / Sand | Water |
+|---|---|---|---|
+| **`IsOpaque`** — occludes in the opaque pass; the only thing that casts AO | no | yes | no |
+| **`IsCollidable`** — enters the collision trimesh | no | yes | no |
+| **`IsFluid`** — occludes itself in the water pass | no | no | yes |
+
+Do that refactor first, on its own, before any water exists. It is small and
+mechanical now; phase 5.4 adds several more types that each want a different
+combination of the three, and by then it is not.
+
+**Two passes over one snapshot.** The mesher runs twice against the same
+`PaddedSnapshot`: once with the opaque set, once with the fluid set. The sweep,
+the merge and the AO computation are untouched — only the solidity test and the
+face-skip rule change. Two details that are not obvious and both produce visible
+artifacts:
+
+- **AO always reads the opaque set, in both passes.** If water contributed
+  occlusion, every shoreline would grow a dark rim and every lake bed would be
+  shaded as though buried.
+- **The water pass skips faces whose outward neighbor is opaque.** Otherwise the
+  bottom of a lake emits a full sheet of downward-facing water quads buried
+  inside the sand — invisible, and at 0.25 m there are a great many of them.
+
+**Water is above the surface, never below it.** Fill at
+`y <= SeaLevelVoxels && y > surfaceY(x, z)`, against the *heightmap* surface
+rather than the carved voxels. That single rule means phase 5.2's caves never
+flood, with no fluid simulation and no flood fill — the ocean is by definition
+above the terrain surface and a cave is by definition below it. It is only
+possible because 5.2 kept the heightmap authoritative.
+
+The price: a cave mouth opening below the water line shows air behind an ocean
+wall. It is rare, it is visible only if you go looking, and the fix — a
+per-column flood fill seeded from the sea — is not worth an MVP.
+
+**Uniform water is as cheap as uniform stone.** `ChunkFill` gains a `Water` case
+for chunks entirely below sea level and entirely above the column's max surface.
+It never allocates and never meshes — and skipping the mesh is *safe*, because
+the chunk above a uniform-water chunk is either more uniform water or the chunk
+that straddles the water line, which is `Mixed` and carries the surface quads.
+There is no arrangement in which a uniform-water chunk has an exposed top.
+
+**Rendering** is a second `MeshInstance3D` per chunk with a transparent material,
+drawn after the opaque one. The Godot specifics that matter:
+
+- `CullMode = Disabled` — the surface has to be visible from underneath.
+- `DepthDrawMode = Always`. The default lets two water quads blend over each
+  other, and the sea goes visibly darker wherever surfaces overlap.
+- Transparency sorts per object, so two water surfaces at different heights can
+  sort wrong. Coplanar sea does not care; a lake above the sea in the same view
+  will occasionally flicker. Known, not worth solving.
+- **Underwater is sold by the fog, not by the water.** When the camera's eye voxel
+  is water, swap the environment fog color and raise its density. One voxel
+  lookup per frame, and it does more than any amount of surface shading.
+
+**The world query this phase needs is the one phase 6 needs.**
+`ChunkManager.VoxelAt(worldPos)` — is my eye submerged, are my feet — is the same
+lookup the DDA raycast walks voxel by voxel. Build it here, main-thread only, and
+phase 6 starts with it already in place.
+
+**Swimming** is a submerged state in `PlayerMotion`: gravity scaled down, a
+buoyancy term toward the surface, a lower top speed, and jump becomes swim-up.
+Collision needs no work at all — water is not collidable, so the trimesh built
+from `ChunkRender`'s retained triangles never sees it.
+
+> ⚠️ **Watch — this one reaches into section 6.** If water exists only at LOD0,
+> the sea stops at 64 m and you stand on a beach looking out over exposed seabed.
+> The cheap answer is cheap precisely because sea level is globally flat: one
+> large quad at `SeaLevelVoxels` covering the outer rings, with LOD0 water drawn
+> over it. Decide it now. Discovering it midway through LOD is what turns section
+> 6 into a rewrite.
+
+> **Done when:** you can walk down a beach and swim out into the sea; the surface
+> reads as a plane from above and from below; caves under the water line are dry;
+> and the flythrough percentiles hold with a second transparent surface per chunk
+> in the frame.
+
+### Phase 5.4 — Biomes and plants
+
+Two halves in a fixed order. Biomes decide what grows and where, so biomes land
+first and get verified on their own before a single tree exists.
+
+#### Part A — biomes
+
+Two very-low-frequency 2D fields, temperature and moisture, looked up in a small
+Whittaker-style table: Plains, Forest, Desert, Tundra, Mountains. Beaches already
+fall out of height against sea level and are not a biome. Sample at a wavelength
+an order of magnitude beyond the view distance — around 1 km — so that a biome is
+a place you travel through rather than a patch you step over.
+
+> ⚠️ **Watch:** **blend the parameters, never switch the type.** The classic
+> border artifact is a cliff where a low-amplitude biome meets a high-amplitude
+> one, because the height function changed discontinuously across a single column.
+> Compute biome *weights* per column, lerp the terrain parameters — amplitude,
+> gain, soil depth — and then evaluate **one** height function with the blended
+> parameters. Continuous by construction, and it costs a handful of multiplies on
+> a per-column path that already exists.
+
+**Per-biome color is free, and that is the phase 2 appearance decision paying
+off.** Appearance is vertex colors, so a biome tint is a different `Color` handed
+to the mesher: no atlas, no shader, no second material, no seams.
+
+> ⚠️ **Watch:** **a continuously varying tint destroys greedy meshing.** Color is
+> in the merge key. Give every column its own slightly different green and no two
+> quads ever merge again — the flat-region collapse phase 2 bought, 71% fewer
+> quads, is simply gone. **Quantize the tint** to a small number of steps (start
+> at 16 and measure) so large regions share exactly one color. The metric is
+> phase 2's: quads per meshed chunk against the 1,437 baseline. If tinting costs
+> more than a few percent, the quantization is too fine.
+
+Snow is a voxel type rather than a tint — above the snow line it changes what the
+surface *is*, and it wants its own palette entry and its own material rule.
+
+> **Part A done when:** you can walk from grassland into desert and the transition
+> is a gradient in both material and terrain shape with no border cliff, and quads
+> per meshed chunk are within a few percent of the phase 2 baseline.
+
+#### Part B — plants
+
+**Section 1's constraint arrives here in the one place where the obvious
+implementation is catastrophic rather than merely expensive.** A Minecraft oak is
+5 blocks tall. At 0.25 m, a real 8 m tree is 32 voxels tall with a 2-voxel trunk
+and a canopy 5 m across — roughly 3,300 voxel cells. Fill that canopy the way
+Minecraft does, lacy with gaps, and about half of those cells are leaves with
+three faces exposed each: **~5,000 quads for one tree, against 1,437 for an
+entire meshed chunk today.** Greedy meshing cannot merge any of it, because there
+is nothing flat to merge.
+
+Three answers, all of them in from the start:
+
+1. **Solid canopies.** A leaf volume with no interior gaps collapses to a handful
+   of quads instead of thousands. At 0.25 m a solid blob reads as a tree; voxel
+   confetti reads as noise. The cheap version is also the better-looking one.
+2. **A coarse foliage lattice.** Snap the canopy to a 0.5–1 m grid — the same
+   trick as the clouds in 5.1 and the cave lattice in 5.2, and by this point it
+   should be a reflex. 4–16x fewer quads, and the tree stays legibly blocky.
+3. **A quad budget with a test behind it.** Pick a per-tree ceiling — 500 quads,
+   a third of a chunk, is a reasonable start — and assert it. Density then follows
+   from the budget rather than from taste.
+
+**Trees cross chunk borders, and there is exactly one way to do that here.**
+Generation must stay a pure function of `(seed, ChunkKey)`: it runs on ten
+workers in arbitrary order, chunks are evicted and regenerated constantly, and
+phase 7 replays edit deltas over a world it assumes regenerates identically.
+
+- **Scan a padded column region.** When generating a chunk, evaluate plant
+  placement for every column within `MaxPlantRadiusVoxels` of it and write only
+  the parts that land inside. A 3 m radius means scanning 56×56 columns instead
+  of 32×32 — 3x the *placement tests*, which are a hash and a compare, not noise
+  samples. Nothing else in the pipeline changes.
+- **Reject deferred writes outright** — generating a tree into whichever
+  neighbors happen to be loaded at the time. The result depends on load order, it
+  desynchronizes on eviction, and it silently breaks persistence. It is the
+  standard way a voxel project acquires a class of bug it never fully fixes.
+
+Placement is a hash, not noise: one candidate per cell of `PlantSpacingMeters`,
+jittered inside its cell by a hash of `(seed, cellX, cellZ)`. O(1) per cell, no
+rejection sampling, naturally spaced, trivially reproducible from either side of
+a chunk border.
+
+**Small plants are cross-quads, not voxels** — grass tufts, flowers, reeds at the
+5.3 waterline, mushrooms in the 5.2 caves. Two crossed quads with alpha scissor,
+emitted into a third `MeshData` per chunk and never touched by the greedy sweep.
+They must not collide and must not occlude, which the flag table from 5.3 already
+covers.
+
+> ⚠️ **Watch:** that makes **three `MeshInstance3D` per surface chunk** — opaque,
+> water, foliage — against a risk register whose top entry is already draw calls.
+> It is survivable because only surface-straddling chunks (about 10%) carry water
+> or foliage at all. Measure the node count; do not trust the 10%.
+
+> **Part B done when:** a forest has trees with trunks you can walk around and
+> canopies you can stand on; **generating a chunk in isolation produces
+> byte-identical voxels to generating it inside a grid** — the one test that
+> catches every cross-border structure bug; quads per forest chunk stay inside
+> budget; and the flythrough percentiles hold.
 
 ### Phase 6 — World modification
 
@@ -290,27 +776,40 @@ VoxelGame/
   PLAN.md
   Core/
     VoxelConstants.cs      // every tunable number
-    VoxelType.cs           // enum + color table
+    VoxelType.cs           // enum + opaque/collidable/fluid flags (5.3) + color table
     Coords.cs              // world <-> chunk <-> local, floor-safe
     ChunkKey.cs            // (X, Y, Z, Lod) - Lod from day one
     Chunk.cs               // nullable array + uniform value
   World/
-    ChunkManager.cs        // streaming, job queue, frame budget
+    ChunkManager.cs        // streaming, job queue, frame budget, VoxelAt (5.3)
     ChunkJob.cs            // generate / mesh work items
     LodClipmap.cs          // ring membership, level selection, fade ranges
     WorldEdit.cs           // brushes, dirty propagation
     ChunkStore.cs          // region files, edit deltas
   Meshing/
     GreedyMesher.cs        // 3 axis sweeps, AO merge key, unit-cube output
+    MeshPass.cs            // opaque / water solidity + face-skip rules (5.3)
     PaddedSnapshot.cs      // 34^3 lock-free copy
+    FoliageMesher.cs       // cross-quads for tufts and flowers (5.4)
     Skirts.cs              // border skirt quads to hide LOD seams
   Gen/
     Noise.cs               // pure C# fBm, no Godot types
     HeightCache.cs         // per-column heightmap + min/max, octaves by LOD
     TerrainGenerator.cs    // heightmap -> materials
+    CaveCarver.cs          // 3D lattice, min/max reduce, trilinear carve (5.2)
+    BiomeTable.cs          // temperature/moisture -> blended terrain parameters (5.4)
+    PlantPlacer.cs         // hashed jitter grid over a padded column region (5.4)
+    TreeBuilder.cs         // trunk + solid canopy on a coarse lattice (5.4)
+  Sky/
+    DayCycle.cs            // sun, moon, sky colors, fog, ambient - one phase value (5.1)
+    CloudLayer.cs          // own grid, greedy-meshed, 3x3 treadmill, 2 m voxels (5.1)
+    Rain.cs                // GPUParticles3D box that follows the camera (5.1)
+    Weather.cs             // one wetness value driving all four effects (5.1)
   Player/
-    PlayerController.cs    // CharacterBody3D, look, move
+    PlayerController.cs    // CharacterBody3D, look, move, swim (5.3)
     VoxelRaycast.cs        // DDA
+  Tools/
+    DayCycleShots.cs       // -- --daycycle <n> <dir>, a day as a contact sheet (5.1)
   Scenes/
     Main.tscn
     Player.tscn
@@ -331,15 +830,22 @@ The things most likely to actually cost you a weekend, and what to do when they 
 | **LOD seams** | Vertical slivers of sky visible where levels meet | Skirts (6.3). If they persist, the skirt is sized to the wrong neighbor — it must use the *coarser* level's voxel size. |
 | **LOD popping / shimmer** | Distant terrain crawls as you walk; chunks visibly snap between levels | Almost always missing octave clamping (6.6), not a fade problem. Fix the Nyquist clamp before touching `VisibilityRange`. |
 | **View distance** | 64 m feels claustrophobic once you are actually walking around | Expected — that is what section 6 is for. Resist raising `ViewDistanceChunks` as a fix; cost grows with the square. |
+| **Foliage quad explosion** (5.4) | One forest chunk costs more than ten terrain chunks; quads per chunk jumps by an order of magnitude | Solid canopies, canopy snapped to a coarse lattice, and a per-tree quad budget asserted by a test. This is the largest single cost risk after meshing itself — a lacy 5 m canopy is ~5,000 quads against 1,437 for a whole chunk. |
+| **Cave generation cost** (5.2) | Worker queue backs up; the flythrough goes from generation-bound to generation-starved | Widen `CaveLatticeVoxels` before anything else, and check the per-chunk early-out is actually firing — if the uniform-stone census collapsed, the lattice min/max reduce is wrong, not slow. |
+| **Biome tint vs. greedy meshing** (5.4) | Quad count per meshed chunk climbs well past the 1,437 baseline after tinting lands | Coarsen `BiomeTintSteps`. Continuous per-column color and greedy meshing are fundamentally incompatible; the only question is how few steps still look continuous. |
+| **Transparent sorting** (5.3) | Water surfaces flicker or darken where they overlap | `DepthDrawMode = Always` fixes the double-blend. Per-object sort errors between water at different heights are inherent to Godot's transparent queue — accept them, coplanar sea does not show them. |
+| **Particles culled** (5.1) | Rain vanishes when you look up, or when the emitter leaves the frustum | Set `VisibilityAabb` explicitly. It cannot be generated from code the way the editor button does it. |
 
 ---
 
 ## 9. After the MVP
 
-Deliberately out of scope, in the order they will pay off most. LOD is not on this list because it has been promoted to section 6.
+Deliberately out of scope, in the order they will pay off most. LOD is not on this list because it has been promoted to section 6; caves, overhangs and water are not on it because they have been promoted to phases 5.2 and 5.3.
 
-1. **Propagated light** — flood-filled sky and block light in the voxel data, sampled into vertex colors. What makes caves feel like caves.
-2. **Caves and overhangs** — the 3D noise pass deferred in phase 3, LOD0 only per 6.5.
-3. **Water** — a second transparent surface per chunk, rendered after opaque geometry.
-4. **Greedy meshing across chunk borders** — removes the faint quad seams visible at chunk edges.
-5. **GPU meshing** — `RenderingDevice` compute shaders, confirmed available in this build. Only worth it once you have profiled and know meshing is actually your bottleneck.
+1. **Propagated light** — flood-filled sky and block light in the voxel data, sampled into vertex colors. This has become the most valuable item on the list rather than merely the first: phase 5.2 digs caves that are lit only by ambient, and ambient cannot be raised to fix them without flattening the surface world (see 5.2). It is the only real answer, and it is worth considering promoting it to phase 5.5 rather than leaving it here.
+2. **Fluid flow** — water that spreads, falls and settles, instead of filling exactly to `SeaLevelVoxels`. Turns 5.3's flooded-cave-mouth compromise into a non-issue and makes digging into a lake mean something. Genuinely expensive: it is per-voxel simulation with cross-chunk propagation, which is the one thing the whole architecture is built to avoid.
+3. **Greedy meshing across chunk borders** — removes the faint quad seams visible at chunk edges.
+4. **Cloud shadows** — a band of shadow moving over the ground. Needs the directional shadow frustum extended to `CloudAltitudeMeters`, roughly twice the view distance, so it is a shadow-map budget question rather than a rendering one.
+5. **Wind** — a vertex shader displacing the 5.4 cross-quad foliage, driven by the same wetness value as the weather. Cheap, and it does more for how alive the world looks than anything else on this list.
+6. **Structures** — villages, ruins, dungeons. The 5.4 padded-scan approach extends to them directly, but the scan radius grows with the structure and a 40 m village is not a 3 m tree; it wants a coarser structure grid with its own pass.
+7. **GPU meshing** — `RenderingDevice` compute shaders, confirmed available in this build. Only worth it once you have profiled and know meshing is actually your bottleneck.

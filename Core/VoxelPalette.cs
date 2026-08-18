@@ -18,7 +18,16 @@ public static class VoxelPalette
         new Color(0.52f, 0.52f, 0.55f), // Stone
         new Color(0.45f, 0.31f, 0.19f), // Dirt
         new Color(0.33f, 0.56f, 0.24f), // Grass
-        new Color(0.84f, 0.78f, 0.56f), // Sand
+
+        // Sand was (0.84, 0.78, 0.56) through phase 4 — a max channel of 0.84
+        // against 0.56 for every other material, which clipped beaches to
+        // near-white once sun and ambient were added, and clips harder now that a
+        // day cycle drives light energy through noon. Sand is 17.8% of the
+        // surface (measured), so the material rule was right and only the color
+        // was too hot; this is the same hue scaled to the palette's own ceiling.
+        new Color(0.60f, 0.56f, 0.40f), // Sand
+
+        new Color(0.92f, 0.93f, 0.95f), // Cloud — lit normally, so it warms at sunset for free
     ];
 
     public static Color Of(VoxelType type) => Table[(int)type];

@@ -33,6 +33,7 @@ public partial class Flythrough : Node
     private readonly RunStats _stats = new(WarmupSeconds);
 
     private ChunkManager _manager = null!;
+    private CloudLayer? _clouds;
     private Camera3D _camera = null!;
     private Vector3 _origin;
     private double _duration;
@@ -42,11 +43,11 @@ public partial class Flythrough : Node
     public static bool Requested(out float seconds) =>
         CommandLine.TryGetFloat(CommandLine.FlyFlag, out seconds);
 
-    public static void InstallIfRequested(Node parent, ChunkManager manager)
+    public static void InstallIfRequested(Node parent, ChunkManager manager, CloudLayer? clouds = null)
     {
         if (Requested(out float seconds))
         {
-            parent.AddChild(new Flythrough { _manager = manager, _duration = seconds });
+            parent.AddChild(new Flythrough { _manager = manager, _duration = seconds, _clouds = clouds });
         }
     }
 
@@ -107,6 +108,7 @@ public partial class Flythrough : Node
         GD.Print($"  loaded   : columns {_manager.LoadedColumns}, chunks {_manager.LoadedChunks}, "
                + $"mesh nodes {_manager.MeshNodes}");
         GD.Print($"  queues   : {_manager.PendingJobs} jobs, {_manager.PendingResults} results pending");
+        if (_clouds is not null) GD.Print($"  clouds   : {_clouds.Summary()}");
 
         double uploadsPerSecond = _manager.TotalUploads / _elapsed;
         double cap = VoxelConstants.MeshUploadsPerFrame

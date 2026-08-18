@@ -17,10 +17,13 @@ public partial class Main : Node3D
     private ChunkManager _world = null!;
     private DebugFlyCamera? _fly;
     private PlayerController? _player;
+    private DayCycle? _day;
+    private CloudLayer? _clouds;
+    private Rain? _rain;
 
     public override void _Ready()
     {
-        GD.Print("=== VoxelGame — phase 5 ===");
+        GD.Print("=== VoxelGame — phase 5.1 ===");
         GD.Print($"  Godot   : {Engine.GetVersionInfo()["string"]}");
         GD.Print($"  Runtime : {RuntimeInformation.FrameworkDescription}");
         GD.Print($"  Chunk   : {VoxelConstants.ChunkSize}^3 voxels @ "
@@ -33,6 +36,39 @@ public partial class Main : Node3D
         _world = new ChunkManager { Name = "World" };
         AddChild(_world);
 
+        // The sky owns the clock, and the clock owns the weather. Clouds and rain
+        // are downstream of one wetness value — see Weather for why that is a
+        // number rather than a state machine.
+        _day = DayCycle.Install(this);
+        _clouds = CloudLayer.Install(this);
+        _rain = Rain.Install(this, _world);
+
+        if (CommandLine.TryGetFrozenPhase(out float phase) && !DayCycleShots.Requested(out _))
+        {
+            _day?.Freeze(phase);
+            GD.Print($"  Clock   : frozen at phase {phase:F3}, "
+                   + $"sun elevation {SunPath.Elevation(phase):+0.00;-0.00}");
+        }
+        else
+        {
+            GD.Print($"  Clock   : {VoxelConstants.SecondsPerDay:F0} s per day, "
+                   + $"starting at phase {VoxelConstants.DayStartPhase:F2}");
+        }
+
+        if (CommandLine.TryGetFloat(CommandLine.WetnessFlag, out float forced))
+        {
+            _day?.ForceWetness(forced);
+            GD.Print($"  Weather : forced to wetness {forced:F2}");
+        }
+        else if (CommandLine.Unattended)
+        {
+            // Pinned clear for the same reason the clock is pinned: --fly and
+            // --walk are compared against phase 4's numbers, and rain is a
+            // different scene. --wetness is how it gets measured deliberately.
+            _day?.ForceWetness(0f);
+            GD.Print("  Weather : pinned clear for an unattended run (--wetness overrides)");
+        }
+
         _fly = GetNodeOrNull<DebugFlyCamera>("DebugFlyCamera");
         PlaceFlyCamera();
 
@@ -43,13 +79,27 @@ public partial class Main : Node3D
             SpawnPlayer();
         }
 
-        Screenshot.InstallIfRequested(this, _world);
-        Flythrough.InstallIfRequested(this, _world);
+        Screenshot.InstallIfRequested(this, _world, _clouds);
+        DayCycleShots.InstallIfRequested(this, _world, _day, _clouds);
+        Flythrough.InstallIfRequested(this, _world, _clouds);
         Walkthrough.InstallIfRequested(this, _world, _player);
 
         GD.Print(_player is null
             ? "  WASD + mouse to fly, Space/Ctrl up/down, Shift sprint, Esc releases mouse."
             : "  WASD + mouse to walk, Space jumps, Shift sprints, F toggles the free-fly camera, Esc releases mouse.");
+    }
+
+    /// <summary>
+    /// Pushes the day cycle's one number out to everything downstream of it. The
+    /// wiring lives here rather than inside <see cref="DayCycle"/> so the sky does
+    /// not have to know that clouds or rain exist.
+    /// </summary>
+    public override void _Process(double delta)
+    {
+        if (_day is null) return;
+
+        _clouds?.SetWetness(_day.Wetness);
+        _rain?.Update(_day.Wetness, SunPath.SkyLight(_day.Phase));
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -68,6 +118,15 @@ public partial class Main : Node3D
 
         _player.RequestSpawn(0f, 0f);
         _player.MakeCurrent();
+
+        // Lets an unattended shot be aimed at something directional. Without it the
+        // sun spends every screenshot outside the frame and "is there a sun disc?"
+        // is unanswerable.
+        if (CommandLine.TryGetFloat(CommandLine.YawFlag, out float yaw))
+        {
+            _player.SetYaw(Mathf.DegToRad(yaw));
+            GD.Print($"  View    : yaw pinned to {yaw:F0} deg");
+        }
     }
 
     /// <summary>

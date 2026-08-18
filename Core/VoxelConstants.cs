@@ -298,7 +298,264 @@ public static class VoxelConstants
     /// </summary>
     public const int CollisionBuildsPerFrame = 1;
 
+    // ---- Sky, weather and the day cycle (PLAN.md phase 5.1) ----
+    //
+    // Everything here is presentation. None of it touches voxel data, the chunk
+    // pipeline or the mesher's output — which is exactly why it is safe to put
+    // between the player and world modification.
+
+    /// <summary>Length of one full day, in seconds. 20 minutes, same as Minecraft.</summary>
+    public const float SecondsPerDay = 1200f;
+
+    /// <summary>
+    /// Where a fresh launch starts the clock. 0 is midnight, 0.25 sunrise, 0.5
+    /// noon, 0.75 sunset — so this is mid-morning, with the sun high enough to
+    /// light the world and low enough to cast shadows worth looking at.
+    /// </summary>
+    public const float DayStartPhase = 0.35f;
+
+    /// <summary>
+    /// Phase every unattended run is pinned to unless <c>--time</c> says
+    /// otherwise.
+    ///
+    /// Not a nicety: the A/B diff workflow in CLAUDE.md compares two renders pixel
+    /// by pixel, and a sun that moved between them makes every pixel differ. A
+    /// moving sun would also make <c>--fly</c> and <c>--walk</c> measure a
+    /// slightly different scene on every run.
+    /// </summary>
+    public const float UnattendedPhase = 0.35f;
+
+    public const float SunPeakEnergy = 1.1f;
+
+    /// <summary>Moonlight, in the same units. Enough to navigate by, not enough to work by.</summary>
+    public const float MoonPeakEnergy = 0.10f;
+
+    /// <summary>
+    /// How far the sun's arc is tilted out of the vertical plane it would
+    /// otherwise sweep. A sun that passes exactly through the zenith lights every
+    /// vertical face equally at noon and flattens the whole world for the middle
+    /// of the day; tilting the arc keeps one side of every hill brighter than the
+    /// other. It also keeps the light direction away from straight up, which is
+    /// the one direction <see cref="Godot.Node3D.LookAt(Godot.Vector3)"/> cannot
+    /// resolve.
+    ///
+    /// Negative so the arc leans toward -Z, which is the direction the player camera
+    /// faces on spawn. With a positive tilt the sun spends the whole day behind the
+    /// viewer and the sky material's sun disc is never once in frame — the day cycle
+    /// worked perfectly and had no visible sun in any screenshot of it.
+    /// </summary>
+    public const float SunArcTilt = -0.35f;
+
+    /// <summary>
+    /// Elevation — as sin(angle above horizon) — at which the sun reaches full
+    /// strength, and above which it starts casting a shadow. 0.12 is about 7°.
+    ///
+    /// The shadow threshold is the load-bearing half: a directional light grazing
+    /// the horizon rakes shadows across the entire world at an angle the shadow map
+    /// cannot resolve, and the acne is spectacular.
+    /// </summary>
+    public const float SunHorizonFade = 0.12f;
+
+    /// <summary>
+    /// How far <i>below</i> the horizon the sun still delivers light.
+    ///
+    /// The energy band straddles the horizon rather than starting at it, so the sun
+    /// is at roughly 40% strength at the moment it touches down. Holding the energy
+    /// at zero until elevation 0 — the obvious reading of "fade in at the horizon"
+    /// — made sunrise the worst-looking minute of the day: no warm direct light at
+    /// all, so the ground was lit only by a blue-purple zenith under a bright orange
+    /// sky. See <see cref="SunPath.SunLight"/>.
+    /// </summary>
+    public const float SunHorizonBelow = 0.10f;
+
+    /// <summary>
+    /// Half-width of the twilight, as sin(angle) either side of the horizon — the
+    /// band over which the sky lights and darkens, and over which the horizon
+    /// burns.
+    ///
+    /// Much wider than <see cref="SunHorizonFade"/>, and it has to be. Sunlight
+    /// must be gone the moment the sun is or it shines through the planet;
+    /// skylight must outlast it or sunset becomes a light switch thrown on the
+    /// most interesting minute of the day. 0.25 is about 14 degrees either side.
+    /// </summary>
+    public const float TwilightBand = 0.25f;
+
+    /// <summary>
+    /// Directional shadow range. Godot's default is 100 m; the world only exists
+    /// to <see cref="ViewDistanceChunks"/>, so anything past that spends shadow
+    /// map resolution on fog.
+    /// </summary>
+    public const float ShadowMaxDistanceMeters = ViewDistanceChunks * ChunkWorldSize;
+
+    // Ambient light has no energy dial in this project, and that is a measured
+    // fact rather than a choice. With `ambient_light_source = Sky` and
+    // `ambient_light_sky_contribution` at its default of 1.0, Godot ignores
+    // `ambient_light_energy` entirely: an 11x change to it moved a 1280x720 render
+    // by a mean of 0.026 out of 765 per pixel. The `ambient_light_energy = 0.35`
+    // that has sat in Main.tscn since phase 3 has never done anything at all.
+    //
+    // So the ambient level *is* the sky's brightness, and the day cycle controls it
+    // by recoloring the sky — which in turn only works because DayCycle sets the
+    // sky's process mode to Realtime. See SunPath.SkyLight and CLAUDE.md.
+
+    /// <summary>Fog density in clear weather — the value phase 3 shipped in <c>Main.tscn</c>.</summary>
+    public const float FogDensityClear = 0.004f;
+
+    /// <summary>Fog density in the heaviest rain. Weather closes the world in.</summary>
+    public const float FogDensityRain = 0.016f;
+
+    /// <summary>
+    /// Wavelength of the weather field, in seconds — how long one swing from dry
+    /// to wet and back takes, roughly. Weather is one slow noise over time rather
+    /// than a random roll, so it drifts instead of flickering.
+    /// </summary>
+    public const float WeatherPeriodSeconds = 480f;
+
+    /// <summary>
+    /// Where the weather field starts counting as wet, and where it saturates.
+    ///
+    /// Both are thresholds on <see cref="Weather.RawAt"/>'s own distribution, set
+    /// from measured percentiles rather than taste. Gradient noise does not reach
+    /// its nominal extremes: rescaling the wet band against a nominal ceiling of
+    /// 1 instead of the real one caps the world's worst storm at about half
+    /// strength. <c>WeatherTests</c> reports the percentiles and asserts what
+    /// fraction of a long run this leaves raining.
+    /// </summary>
+    public const float WeatherWetThreshold = 0.62f;
+
+    /// <inheritdoc cref="WeatherWetThreshold"/>
+    public const float WeatherWetFull = 0.78f;
+
+    // ---- Clouds ----
+    //
+    // Deliberately outside the voxel grid (PLAN.md phase 5.1). They move, and in
+    // the chunk data that would mean every cloud column stops being uniform air,
+    // re-meshes on every drift step, and eventually lands in phase 7's edit
+    // deltas as terrain nobody placed.
+
+    /// <summary>Cloud deck altitude, in meters. Terrain peaks near 52 m.</summary>
+    public const float CloudAltitudeMeters = 96f;
+
+    /// <summary>
+    /// Edge length of one cloud voxel — 8x <see cref="VoxelSize"/>.
+    ///
+    /// This is the first thing in the project drawn at a coarser voxel scale, and
+    /// it is a deliberate rehearsal for PLAN.md section 6: the only thing that
+    /// knows is the <c>MeshInstance3D</c> transform. If the mesher had needed so
+    /// much as a flag, 6.2's premise would be wrong.
+    ///
+    /// 4 m rather than the 2 m first tried, and the reason is reach, not looks.
+    /// From eye level the deck only enters the top of the frame at a horizontal
+    /// distance of <c>(altitude - eye) / tan(halfFovY)</c> — about 160 m here — so
+    /// a deck that stops at 160 m is a deck you never see. Doubling the voxel
+    /// doubles the tile and therefore the deck's reach to 320 m <i>at the same
+    /// 25 draw calls</i>, where widening the treadmill to r=3 would have cost 49.
+    /// Clouds are far away and blocky is the point, so the coarser voxel costs
+    /// nothing that matters.
+    /// </summary>
+    public const float CloudVoxelMeters = 4f;
+
+    /// <summary>Thickest a cloud gets, in cloud voxels — 6 m.</summary>
+    public const int CloudThicknessMaxVoxels = 3;
+
+    /// <summary>
+    /// Tiles kept around the player in each direction, so the deck is a
+    /// (2r+1)² treadmill — 5×5 tiles of 64 m, 320 m across. The near edge sits
+    /// 96 m out, which the fog hides.
+    /// </summary>
+    public const int CloudTileRadius = 2;
+
+    public const float CloudWavelengthMeters = 320f;
+
+    public const int CloudOctaves = 4;
+
+    /// <summary>
+    /// Density above which a column carries cloud, in clear weather. The noise is
+    /// centered on 0.5, so this is a threshold rather than a coverage fraction —
+    /// <c>CloudFieldTests</c> measures what fraction of sky it actually covers.
+    /// </summary>
+    public const float CloudThresholdClear = 0.56f;
+
+    /// <summary>The same threshold in the heaviest rain — lower, so the deck closes over.</summary>
+    public const float CloudThresholdRain = 0.42f;
+
+    /// <summary>
+    /// Steps the weather-driven threshold is quantized to. Changing it rebuilds
+    /// every tile, so it must not follow a continuously drifting wetness value.
+    /// </summary>
+    public const int CloudThresholdSteps = 8;
+
+    /// <summary>
+    /// Density at which the deck reaches <see cref="CloudThicknessMaxVoxels"/>.
+    ///
+    /// Measured off the field, not assumed to be 1 — the same trap as
+    /// <see cref="WeatherWetFull"/>. Gradient noise tops out well short of its
+    /// nominal range, so ramping thickness toward a ceiling of 1 leaves the
+    /// thickest clouds in the world unreachable and the deck reads as a flat
+    /// slab. <c>CloudFieldTests</c> reports the percentiles.
+    /// </summary>
+    public const float CloudDensityFull = 0.76f;
+
+    public const float CloudDriftMetersPerSecond = 1.5f;
+
+    /// <summary>
+    /// Per-frame cap on cloud tile builds, for the same reason
+    /// <see cref="MeshUploadsPerFrame"/> exists: the first frame wants all 25 at
+    /// once, and that is a visible hitch on startup.
+    /// </summary>
+    public const int CloudTileBuildsPerFrame = 1;
+
+    // ---- Rain ----
+
+    /// <summary>
+    /// Drops in flight. Each is a 12-triangle box, so this is ~72k triangles —
+    /// cheap next to a single meshed chunk, and it has to be dense to read as
+    /// rain rather than as drizzle.
+    /// </summary>
+    public const int RainParticles = 5000;
+
+    /// <summary>Constant, not accelerating: gravity on a raindrop is a rounding error over 24 m.</summary>
+    public const float RainFallSpeed = 15f;
+
+    /// <summary>
+    /// Footprint of the emitter, centered on the camera.
+    ///
+    /// 20 m rather than the 32 m first tried. Thin drops are invisible past about
+    /// 15 m, so a wider box spends most of its particles on rain nobody can see
+    /// and leaves the rain you <i>can</i> see looking sparse.
+    /// </summary>
+    public const float RainBoxMeters = 20f;
+
+    /// <summary>Drops are born this far above the camera and die this far below it.</summary>
+    public const float RainTopMeters = 14f;
+
+    public const float RainBottomMeters = 10f;
+
+    /// <summary>
+    /// Drop dimensions. Long and very thin, and the width matters far more than
+    /// it looks.
+    ///
+    /// Rain falls through the camera, so the nearest drops are centimeters away
+    /// and a drop 0.5 m from the eye covers a fixed <i>angle</i>: at 0.04 m wide
+    /// that is 70 pixels of solid white at 720p. The first attempt looked like
+    /// falling marble pillars. At 0.015 m the same drop is a streak, which is what
+    /// rain looks like.
+    /// </summary>
+    public const float RainDropLengthMeters = 0.9f;
+
+    /// <inheritdoc cref="RainDropLengthMeters"/>
+    public const float RainDropWidthMeters = 0.015f;
+
     // ---- Derived. Never write these numbers out by hand. ----
+
+    /// <summary>Cloud voxels per tile axis, and the reason a tile can be a <see cref="Chunk"/>.</summary>
+    public const int CloudTileVoxels = ChunkSize;
+
+    /// <summary>Edge length of one cloud tile, in meters — 64 m.</summary>
+    public const float CloudTileWorldSize = CloudTileVoxels * CloudVoxelMeters;
+
+    /// <summary>How long a drop lives: the distance it must cover over its speed.</summary>
+    public const float RainDropLifetime = (RainTopMeters + RainBottomMeters) / RainFallSpeed;
 
     public const int ChunkSizeSquared = ChunkSize * ChunkSize;
 

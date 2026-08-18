@@ -13,6 +13,12 @@ workflow, and the engine gotchas that have already cost time once.
   verified — not before starting the next one.
 - **Verify, don't assume.** Every phase so far has had at least one thing that
   looked obviously correct and wasn't. Build it, run it, look at it.
+- **`--walk` is not deterministic; judge it as a distribution.** Collider
+  availability depends on worker-thread timing, and a different collider arrival
+  changes the player's path, which compounds. Both phase 5 and 5.1 stall in roughly
+  a third of runs. Run it 5+ times before believing a difference, and diff against
+  a same-size sample of the previous commit — a single run has already been
+  mistaken for a property once (see phase 5).
 
 ## Toolchain (verified 2026-08-17)
 
@@ -58,6 +64,19 @@ dotnet test Tests/VoxelGame.Tests.csproj       # unit suite (engine-free, ~1 s)
 # every few seconds is glaring in motion and invisible in an average frame rate.
 # Implies --freecam: it measures streaming, not the player.
 & $godot --path $proj --resolution 1280x720 -- --fly 60
+
+# Render one day as a contact sheet: N shots at even phases, world streamed once
+# and then held still, so only the clock moves between frames. A 20-minute day
+# cannot be verified by watching it, and this is the phase 5.1 equivalent of the
+# A/B diff below. Writes <stem>_00.png .. <stem>_NN.png beside the --shot path.
+& $godot --path $proj --resolution 1280x720 -- --daycycle 12 --shot C:\path\to\day.png
+
+# Pin the clock and the weather. Every unattended run (--shot/--fly/--walk/
+# --daycycle) already pins both, because a moving sun makes every pixel of an A/B
+# diff differ and rain is not the same scene phase 4 was measured in.
+& $godot --path $proj -- --time 0.25 --shot out.png     # 0 midnight, 0.25 sunrise, 0.5 noon
+& $godot --path $proj -- --wetness 1 --shot out.png     # force the rain on
+& $godot --path $proj -- --yaw -90 --shot out.png       # aim the view (degrees); -90 looks east
 
 # Sprint the player in a straight line for N seconds. Reports distance against
 # what full speed would have covered, per-second progress (a stall averages away
@@ -130,6 +149,35 @@ These are verified against 4.7.1 specifically, not recalled from documentation.
   it. It also silently undoes a manual step-up: the body was on the floor a
   moment ago and is standing on nothing until it gets over the ledge, which is
   exactly the case snapping exists to catch.
+- **`ambient_light_energy` does nothing here, and never has.** With
+  `ambient_light_source = Sky` and `ambient_light_sky_contribution` at its default
+  of **1.0**, Godot ignores the energy value entirely — the docs say so, and it is
+  measured: an **11x** change to it moved a 1280x720 render by a mean of
+  **0.026 out of 765** per pixel. So `ambient_light_energy = 0.35` in `Main.tscn`
+  has had no effect since phase 3, and the phase 3 note claiming it was what kept
+  the palette from washing out was wrong about the mechanism (the pastel look is
+  simply what full-sky ambient gives, and it is unchanged since phase 3 —
+  A/B measured at ±2% terrain brightness).
+  **The ambient level *is* the sky's brightness.** To change ambient, recolor the
+  sky; to hold ambient down, keep the sky's luminance down. If a real energy dial
+  is ever needed, `ambient_light_sky_contribution` must first drop below 1.
+- **A `Sky`'s radiance map is baked once unless you ask otherwise**, so recoloring
+  a sky at runtime recolors the *background* and leaves the world lit by the sky
+  as it looked on the first frame. This produced the flagship bug of phase 5.1:
+  midnight rendered as a black sky over a brightly sunlit landscape, and it was
+  invisible in any single still frame taken at one time of day. Fix is two lines:
+  ```csharp
+  sky.RadianceSize = Sky.RadianceSizeEnum.Size128;   // Realtime caps this at 256
+  sky.ProcessMode  = Sky.ProcessModeEnum.Realtime;   // note the spelling: Realtime, not RealTime
+  ```
+  Measured cost at 128: **none** — the flythrough is unchanged at max 6.9 ms.
+- **`GPUParticles3D` needs `VisibilityAabb` set by hand from code.** The editor's
+  "generate visibility AABB" button has no runtime equivalent, and the default box
+  is derived from the emitter node alone — so a rain system is culled the moment
+  you look up, which is the one direction you look in the rain. Also
+  **`LocalCoords` must be `false`** for weather: with it true, particles already in
+  flight are transformed with the emitter, so the rain travels with the player and
+  it reads as the world moving rather than the weather.
 - **Physics runs at 60 Hz and the display at 144.** The body therefore advances
   ~133 mm on one frame in three and 0 mm on the others, whatever else is right.
   It applies equally to every direction of movement, so it is not what an
@@ -169,9 +217,18 @@ Player/
   PlayerController.cs  CharacterBody3D, look, move, step, spawn safety
   PlayerMotion.cs      accelerate / brake / jump velocity  (engine-free)
   MouseCapture.cs      shared capture state, so the two cameras cannot disagree
+Sky/
+  SunPath.cs           sun arc, light/sky/glow/warmth curves  (engine-free)
+  Weather.cs           one wetness value -> clouds, sun, fog, rain  (engine-free)
+  CloudField.cs        2D noise -> cloud thickness in cloud voxels  (engine-free)
+  DayCycle.cs          the clock; drives sun, moon, sky colors, fog. Owns the weather.
+  CloudLayer.cs        own grid at 4 m voxels, greedy-meshed, 5x5 treadmill
+  Rain.cs              GpuParticles3D box that follows the camera
 Tools/
   CommandLine.cs       the `--` arg surface in one place
+  WorldSettle.cs       shared "wait for streaming to go quiet" used by both shot tools
   Screenshot.cs        `-- --shot <path>`; waits for the world to settle first
+  DayCycleShots.cs     `-- --daycycle <n>`; one day as a contact sheet
   Flythrough.cs        `-- --fly <seconds>`; streaming measurement (implies --freecam)
   Walkthrough.cs       `-- --walk <seconds>`; player measurement
   RunStats.cs          frame percentiles, memory drift, GC counts
@@ -223,9 +280,14 @@ avoids the `.tscn` transform trap below.
   lookup vs. without suppresses **2,526 interior border quads (8.3%)**, which is
   what proves the padded snapshots are reading real neighbors. Ground-level render
   shows no cracks, walls or holes across any chunk border.
-  `ambient_light_energy` is now **0.35** in `Main.tscn` — at the default the sky
-  washed the palette out to pastel and the baked AO stopped reading entirely.
-  Lower this before touching `AoShade`.
+  ~~`ambient_light_energy` is now **0.35** in `Main.tscn` — at the default the sky
+  washed the palette out to pastel and the baked AO stopped reading entirely.~~
+  **Corrected in phase 5.1: that value is inert and always was** (see the gotcha
+  above — `ambient_light_sky_contribution` is 1.0, so Godot ignores the energy
+  entirely; measured). Whatever fixed the wash-out in phase 3, it was not this. The
+  pastel cast is simply what full-sky ambient gives, and it is unchanged from
+  phase 3 through 5.1 to within ±2% of terrain brightness, A/B measured. To change
+  the ambient level, change the sky's luminance.
   Terrain shaping was swept numerically, not eyeballed. The metrics that matter
   at 0.25 m: **mean terrace tread** (flat run along a row — the default gain of
   0.5 gave 4.9 voxels, i.e. contour-step terrain), **spike fraction** (columns
@@ -258,12 +320,19 @@ avoids the `.tscn` transform trap below.
   normals and colors stay with the `ArrayMesh`) so nothing is meshed twice and
   nothing is read back off the GPU mid-frame. Spawn waits for a real body under
   the spawn column, then rides a raycast down onto it.
-  **60 s / 436 m of sprinting: 91% of the distance full speed would cover, 0 of
-  59 seconds stalled, worst sink 0.025 m, 63 m climbed, all 14 jumps registered,
-  p50 = p95 = p99 = 6.9 ms over 8,208 frames.** (91% rather than 100% is the
-  climb paying for itself: the path up a step is longer than the ground it
-  covers, so uphill is honestly slower than flat.) The phase 4 flythrough is
-  unchanged at max 7.1 ms, and `uploads − evictions == mesh nodes` still holds.
+  **60 s / 436 m of sprinting: 91% of the distance full speed would cover, worst
+  sink 0.025 m, 63 m climbed, all 14 jumps registered, p50 = p95 = p99 = 6.9 ms
+  over 8,208 frames.** (91% rather than 100% is the climb paying for itself: the
+  path up a step is longer than the ground it covers, so uphill is honestly slower
+  than flat.) The phase 4 flythrough is unchanged at max 7.1 ms, and
+  `uploads − evictions == mesh nodes` still holds.
+  ⚠️ **This entry also claimed "0 of 59 seconds stalled". Corrected in 5.1: that
+  was one lucky run reported as a property.** `--walk` is **not deterministic
+  run-to-run** — collider availability depends on worker-thread timing, a
+  different collider arrival changes the path, and the walk jumps on elapsed
+  distance so the divergence compounds. Measured over 9 runs of the phase 5 build:
+  distance 87–91%, and **3 of 9 runs stall** for 2–3 seconds in a hard climb.
+  Judge a walk change against a **sample**, not a run.
   **Every phase 5 bug was invisible in a screenshot and obvious in `--walk`.** In
   order: the step probe descended onto the riser it was climbing (probe shorter
   than the capsule radius — the capsule's lowest point is under its center, so it
@@ -302,5 +371,48 @@ avoids the `.tscn` transform trap below.
   is over .NET's 85 KB large-object threshold, so ~54 MB/min goes to the LOH and
   drives ~16 gen-2 collections a minute. No frame over 33 ms in the runs above,
   but pool the array if that ever changes.
-- Next: phase 6 — world modification (DDA voxel raycast, brushes, dirty
+- **Phase 5.1 — Sky, weather and the day cycle: done.** 157 unit tests green.
+  One phase value drives the sun, moon, sky colors, fog and ambient; one *wetness*
+  value drives cloud coverage, sun energy, fog density and the rain. Clouds are
+  blocky and greedy-meshed but live **outside the voxel grid** — their own 5×5
+  treadmill of 128 m tiles at **4 m voxels**, which is the project's first geometry
+  at a coarser voxel scale and a deliberate rehearsal for LOD: **the mesher needed
+  no change at all**, only the scale on the tile transform, which is exactly what
+  PLAN.md 6.2 promises.
+  **3 min / 4320 m flight: p50 = p95 = p99 = max = 6.9 ms over 25,491 frames, 0
+  over 33 ms** — phase 4's max was 7.1 ms, so the sky costs nothing measurable.
+  292 columns / 4111 chunks / 317 mesh nodes unchanged, `uploads − evictions ==
+  mesh nodes` still holds, resident drift +0.3 MB/min. Clouds over that run: 303
+  tile builds, 19 live, **0.40 ms mean / 2.59 ms worst on the main thread**.
+  **Both real bugs were invisible in a single still frame and obvious the moment
+  twelve frames were laid side by side, which is what `--daycycle` is for.**
+  (1) The sky's radiance map is baked once, so midnight rendered as a black sky
+  over a brightly sunlit landscape — see the gotcha above. (2) Zeroing the sun's
+  energy at elevation 0 to dodge shadow acne made sunrise the worst-looking minute
+  of the day: nothing warm lit the ground, so the world came out *blue under an
+  orange sky*. Acne belongs to the shadow, not the light — the energy band now
+  straddles the horizon (~43% at touchdown) and only the shadow is gated.
+  Three smaller things measurement caught: cloud tile meshing costs ~7 ms whatever
+  the content (the greedy sweep is content-independent), so it moved to a worker
+  and main-thread cost fell **6.29 → 1.19 ms mean**; the weather and cloud-density
+  fields are gradient noise and never reach their nominal extremes, so both bands
+  are set from measured percentiles or the heaviest storm caps at half strength;
+  and a 0.04 m raindrop passing 0.5 m from the eye is 70 px of solid white, so
+  rain looked like falling marble pillars until the drops went to 0.015 m.
+  The deck is sized by **reach**, not looks: it only enters the frame past
+  `(altitude − eye) / tan(halfFovY)` ≈ 160 m, so 4 m voxels buy 640 m of deck at
+  the same 25 draw calls that 2 m voxels spent on 320 m.
+  Cloud meshing runs on a **dedicated `BelowNormal` thread, not the task pool** —
+  the first version used `Task.Run`, which runs at normal priority and therefore
+  preempts the ten chunk workers the player's collision shapes are waiting on. It
+  was chased as a walk regression and turned out not to be one (see the phase 5
+  correction above), but the convention stands on its own.
+  **`--walk` was measured as a distribution, not a run:** 8 runs of 5.1 give
+  87–91% distance with 3 stalling, against 9 runs of phase 5 giving 87–91% with 3
+  stalling. Indistinguishable — which is how the phase 5 over-claim came to light.
+  Not verified: the sky material's sun disc is configured (`SunAngleMax = 4°`) but
+  never got photographed in frame — the shot cameras have yaw (`--yaw`) but no
+  pitch, and the sun is above the frame whenever it is clear of the ridge line.
+- Next: phase 5.2 — overhangs and caves. Then **5.3** water, **5.4** biomes and
+  plants, then phase 6 — world modification (DDA voxel raycast, brushes, dirty
   propagation to the neighbors whose padded snapshots just went stale).
