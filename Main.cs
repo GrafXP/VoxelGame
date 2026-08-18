@@ -24,7 +24,7 @@ public partial class Main : Node3D
 
     public override void _Ready()
     {
-        GD.Print("=== VoxelGame — phase 5.1 ===");
+        GD.Print("=== VoxelGame — phase 5.2 ===");
         GD.Print($"  Godot   : {Engine.GetVersionInfo()["string"]}");
         GD.Print($"  Runtime : {RuntimeInformation.FrameworkDescription}");
         GD.Print($"  Chunk   : {VoxelConstants.ChunkSize}^3 voxels @ "
@@ -119,7 +119,8 @@ public partial class Main : Node3D
         _player.Bind(_world);
         AddChild(_player);
 
-        _player.RequestSpawn(0f, 0f);
+        (float x, float z) = StartPosition();
+        _player.RequestSpawn(x, z);
         _player.MakeCurrent();
 
         // Lets an unattended shot be aimed at something directional. Without it the
@@ -146,10 +147,19 @@ public partial class Main : Node3D
     {
         if (_fly is null) return;
 
-        float ground = _world.SurfaceHeightMeters(0f, 0f);
-        _fly.GlobalPosition = new Vector3(0f, ground + 12f, 0f);
+        (float x, float z) = StartPosition();
+        float ground = _world.SurfaceHeightMeters(x, z);
+        _fly.GlobalPosition = new Vector3(x, ground + 12f, z);
 
-        GD.Print($"  Camera  : ground at {ground:F1} m, free-fly camera at {_fly.GlobalPosition.Y:F1} m");
+        GD.Print($"  Camera  : ({x:F1}, {z:F1}) ground at {ground:F1} m, "
+               + $"free-fly camera at {_fly.GlobalPosition.Y:F1} m");
+    }
+
+    private static (float X, float Z) StartPosition()
+    {
+        float x = CommandLine.TryGetFloat(CommandLine.PositionXFlag, out float requestedX) ? requestedX : 0f;
+        float z = CommandLine.TryGetFloat(CommandLine.PositionZFlag, out float requestedZ) ? requestedZ : 0f;
+        return (x, z);
     }
 
     /// <summary>

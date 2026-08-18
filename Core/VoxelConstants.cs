@@ -153,6 +153,70 @@ public static class VoxelConstants
     /// <summary>Surfaces no higher than this above the water line are sand, not grass.</summary>
     public const int BeachHeightVoxels = 4;
 
+    // ---- Overhangs and caves (PLAN.md phase 5.2) ----
+
+    /// <summary>
+    /// Spacing of the 3D control lattice in LOD0 voxels — one meter. A chunk
+    /// therefore needs 9³ control points rather than 32³ noise samples.
+    /// </summary>
+    public const int CaveLatticeVoxels = 4;
+
+    /// <summary>Base wavelength of the two tunnel density fields.</summary>
+    public const float CaveWavelengthMeters = 48f;
+
+    /// <summary>
+    /// Broad octave in each tunnel field. Finer octaves make almost every chunk's
+    /// control range straddle zero, defeating the min/max uniform-stone early-out.
+    /// </summary>
+    public const int CaveOctaves = 1;
+
+    /// <summary>Horizontal size of overhang features.</summary>
+    public const float OverhangWavelengthMeters = 24f;
+
+    /// <summary>
+    /// Vertical wavelength of the implicit surface field. Shorter than the
+    /// horizontal wavelength so the density can fold back and form a real
+    /// undercut rather than merely displacing the heightmap up and down.
+    /// </summary>
+    public const float OverhangVerticalWavelengthMeters = 6f;
+
+    /// <summary>
+    /// Two octaves end at a 3 m vertical wavelength, safely above the 2 m Nyquist
+    /// limit of the one-meter control lattice.
+    /// </summary>
+    public const int OverhangOctaves = 2;
+
+    /// <summary>
+    /// Gain applied before clamping the overhang field back to <c>[-1, 1]</c>.
+    /// It steepens folds without widening the classification band.
+    /// </summary>
+    public const float OverhangStrength = 1.7f;
+
+    /// <summary>
+    /// Tunnel radius in two-field density space. A voxel is carved when
+    /// <c>a² + b² &lt; threshold²</c>; the value is tuned from the generated census.
+    /// </summary>
+    public const float CaveThreshold = 0.03f;
+
+    /// <summary>
+    /// Rare cave-mouth gate on the raw overhang field. The normal ceiling remains
+    /// intact everywhere else; sufficiently recessed surface regions let the same
+    /// tunnel field continue through it and meet the outside world.
+    /// </summary>
+    public const float CaveMouthThreshold = -0.2f;
+
+    /// <summary>Stone kept below the lowest possible surface before carving may begin.</summary>
+    public const int CaveCeilingVoxels = 8;
+
+    /// <summary>Uncarved voxels kept above the bottom of the world.</summary>
+    public const int CaveFloorVoxels = 8;
+
+    /// <summary>
+    /// Maximum vertical displacement of the heightmap by the 3D overhang field —
+    /// three meters. Its hard bound is what keeps height-cache classification sound.
+    /// </summary>
+    public const int OverhangBandVoxels = 12;
+
     // ---- The player (PLAN.md phase 5) ----
     //
     // Deliberately in meters rather than voxels. A person is 1.8 m tall whatever
@@ -659,7 +723,7 @@ public static class VoxelConstants
     /// <summary>Cloud voxels per tile axis, and the reason a tile can be a <see cref="Chunk"/>.</summary>
     public const int CloudTileVoxels = ChunkSize;
 
-    /// <summary>Edge length of one cloud tile, in meters — 64 m.</summary>
+    /// <summary>Edge length of one cloud tile, in meters — 256 m.</summary>
     public const float CloudTileWorldSize = CloudTileVoxels * CloudVoxelMeters;
 
     /// <summary>How long a drop lives: the distance it must cover over its speed.</summary>

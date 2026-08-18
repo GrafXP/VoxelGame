@@ -67,6 +67,47 @@ public class NoiseTests
     }
 
     [Fact]
+    public void Gradient3DIsDeterministicBoundedAndZeroAtLatticePoints()
+    {
+        var same = new Noise(12345);
+
+        for (int i = 0; i < 4000; i++)
+        {
+            float x = i * 0.137f - 270f;
+            float y = i * -0.291f + 90f;
+            float z = i * 0.073f - 30f;
+            float value = Field.Gradient3D(x, y, z);
+
+            Assert.Equal(value, same.Gradient3D(x, y, z));
+            Assert.InRange(value, -1f, 1f);
+        }
+
+        for (int z = -2; z <= 2; z++)
+        for (int y = -2; y <= 2; y++)
+        for (int x = -2; x <= 2; x++)
+        {
+            Assert.Equal(0f, Field.Gradient3D(x, y, z), 5);
+        }
+    }
+
+    [Fact]
+    public void Gradient3DIsContinuousAndNotMirrored()
+    {
+        const float epsilon = 1e-3f;
+        for (int cell = -3; cell <= 3; cell++)
+        {
+            float before = Field.Gradient3D(0.37f, cell - epsilon, -0.21f);
+            float after = Field.Gradient3D(0.37f, cell + epsilon, -0.21f);
+            Assert.True(MathF.Abs(after - before) < 0.01f,
+                $"jump of {after - before} across the 3D lattice plane at y={cell}");
+        }
+
+        Assert.NotEqual(Field.Gradient3D(-0.5f, 0.25f, 0.4f), Field.Gradient3D(0.5f, 0.25f, 0.4f));
+        Assert.NotEqual(Field.Gradient3D(0.4f, -0.5f, 0.25f), Field.Gradient3D(0.4f, 0.5f, 0.25f));
+        Assert.NotEqual(Field.Gradient3D(0.25f, 0.4f, -0.5f), Field.Gradient3D(0.25f, 0.4f, 0.5f));
+    }
+
+    [Fact]
     public void GradientNoiseIsContinuousAcrossCellBoundaries()
     {
         // A crease here would show up as a straight ridge every 192 m of terrain.
@@ -103,6 +144,25 @@ public class NoiseTests
             {
                 float v = Field.Fbm2D(i * 0.093f, i * -0.171f, octaves, 2f, 0.5f);
                 Assert.InRange(v, -1f, 1f);
+            }
+        }
+    }
+
+    [Fact]
+    public void Fbm3DStaysWithinPlusMinusOneAtEveryOctaveCount()
+    {
+        for (int octaves = 1; octaves <= 8; octaves++)
+        {
+            for (int i = 0; i < 500; i++)
+            {
+                float value = Field.Fbm3D(
+                    i * 0.093f,
+                    i * -0.171f,
+                    i * 0.047f,
+                    octaves,
+                    2f,
+                    0.5f);
+                Assert.InRange(value, -1f, 1f);
             }
         }
     }

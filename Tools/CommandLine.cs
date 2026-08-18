@@ -16,6 +16,7 @@ namespace VoxelGame;
 /// <item><c>--daycycle &lt;n&gt;</c> — render n shots across one day into <c>--shot</c>'s directory.</item>
 /// <item><c>--wetness &lt;0..1&gt;</c> — force the weather, so rain can be photographed on demand.</item>
 /// <item><c>--yaw &lt;degrees&gt;</c> / <c>--pitch &lt;degrees&gt;</c> — aim the view, so the sky can be photographed.</item>
+/// <item><c>--x &lt;meters&gt;</c> / <c>--z &lt;meters&gt;</c> — start a debug run at a chosen world column.</item>
 /// <item><c>--hud</c> — keep the debug HUD visible in an unattended screenshot.</item>
 /// </list>
 /// </summary>
@@ -30,6 +31,8 @@ public static class CommandLine
     public const string WetnessFlag = "--wetness";
     public const string YawFlag = "--yaw";
     public const string PitchFlag = "--pitch";
+    public const string PositionXFlag = "--x";
+    public const string PositionZFlag = "--z";
     public const string DebugHudFlag = "--hud";
 
     /// <summary>

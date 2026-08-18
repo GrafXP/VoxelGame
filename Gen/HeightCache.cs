@@ -27,8 +27,9 @@ public enum ChunkFill
 /// never allocates its 32 KB, and never reaches the mesher — which is what makes
 /// a 128 m tall world cost about the same as a 16 m one.
 ///
-/// Heights are the world Y of the topmost solid voxel, in this level's voxel
-/// grid: voxels at or below it are solid, everything above is air.
+/// Heights are the world Y of the primary heightmap surface, in this level's voxel
+/// grid. At LOD0 the bounded overhang field may put generated solids above it or
+/// air below it; the cache remains authoritative for classification margins.
 ///
 /// Engine-free, like everything else generation touches.
 /// </summary>
@@ -80,7 +81,7 @@ public sealed class HeightCache
 
     public int MaxSurfaceY { get; }
 
-    /// <summary>World Y of the topmost solid voxel of one column of the chunk.</summary>
+    /// <summary>World Y of the primary heightmap surface for one column.</summary>
     public int SurfaceY(int lx, int lz) => _surfaceY[lz * Size + lx];
 
     /// <summary>
@@ -93,13 +94,24 @@ public sealed class HeightCache
     /// top merely reaches <c>MinSurfaceY</c> still contains dirt and must not be
     /// filled with stone.
     /// </summary>
-    public ChunkFill Classify(int chunkY)
+    public ChunkFill Classify(int chunkY) => Classify(chunkY, 0, cavePossible: false);
+
+    /// <summary>
+    /// Phase 5.2 classification. The bounded overhang term widens both heightmap
+    /// margins; a deep chunk remains uniform stone only when the cave lattice's
+    /// interval test also proves that no tunnel can enter it.
+    /// </summary>
+    public ChunkFill Classify(int chunkY, int overhangBandVoxels, bool cavePossible)
     {
         int bottom = Coords.ChunkToWorldAxis(chunkY);
         int top = bottom + Size - 1;
 
-        if (bottom > MaxSurfaceY) return ChunkFill.Air;
-        if (top <= MinSurfaceY - VoxelConstants.SoilDepthVoxels) return ChunkFill.Stone;
+        if (bottom > MaxSurfaceY + overhangBandVoxels) return ChunkFill.Air;
+        if (!cavePossible
+            && top <= MinSurfaceY - overhangBandVoxels - VoxelConstants.SoilDepthVoxels)
+        {
+            return ChunkFill.Stone;
+        }
         return ChunkFill.Mixed;
     }
 }

@@ -110,10 +110,16 @@ MoonOverdrive          = 0.9f     // faces survive -> reads as a solid cube
 // 5.2 - overhangs and caves
 CaveLatticeVoxels      = 4        // 9^3 samples per chunk instead of 32^3
 CaveWavelengthMeters   = 48f
-CaveThreshold          = 0.12f    // carve where BOTH fields are inside it -> tunnels, not blobs
+CaveOctaves            = 1        // broad network; finer fields defeat the uniform-chunk bound
+CaveThreshold          = 0.03f    // a²+b² < threshold² -> sparse, player-sized tunnels
+CaveMouthThreshold     = -0.20f   // rare recessed patches let the tunnel meet open sky
 CaveCeilingVoxels      = 8        // >= SoilDepthVoxels, or caves open into grass fields
 CaveFloorVoxels        = 8
 OverhangBandVoxels     = 12       // bounded, so HeightCache.Classify survives
+OverhangWavelengthMeters = 24f
+OverhangVerticalWavelengthMeters = 6f
+OverhangOctaves        = 2
+OverhangStrength       = 1.7f     // clamp back to [-1,1], so the band stays sound
 
 // 5.3 - water
 WaterAlpha             = 0.55f
@@ -429,6 +435,19 @@ surface and that fraction was measured.
 
 ### Phase 5.2 — Overhangs and caves
 
+> **Built.** Three engine-free 3D fields are sampled on the 4-voxel lattice: two
+> form the tunnel network and one anisotropic field folds the bounded surface
+> band into overhangs. The configured cave field is deliberately broad and sparse:
+> a 200-chunk lattice census finds 30 possible / 26 actually occupied chunks, and
+> the end-to-end terrain census keeps **155 of 187 deep chunks (82.9%) uniform
+> stone without allocating**. A rare overhang-field gate is the deliberate
+> exception to the protected cave ceiling; a flood-fill test proves the resulting
+> mouth joins open sky to the deep network, rather than ending as an enclosed hole.
+> The 60 s flythrough holds p50/p95 at 6.9 ms, p99 at 7.1 ms, max 16.4 ms and zero
+> frames over 33 ms. Live mesh nodes rise from ~376 to 648, within the risk
+> register's expected 600–1,100 range. `TryGroundBelow` now makes walkthrough
+> footing follow generated voxels in caves, and F3 shows the same state live.
+
 The first phase where the world stops being a heightfield, and therefore the
 first phase that can undo phase 3's economics. Phase 3 is cheap because
 `HeightCache` decides whole chunks without touching a voxel — 286 uniform air +
@@ -449,13 +468,14 @@ per-voxel 3D noise at 0.25 m buys a marginally less regular wall for 45x the
 generation cost. This is exactly the argument in 6.6, arriving one phase early.
 
 **The lattice's min and max are the new `HeightCache`.** Build the 9³ lattice
-first and reduce it before writing a single voxel:
+first and reduce each corresponding 4³-voxel cell before writing a single voxel.
+The cell-level reduce is tighter than one interval for the whole chunk: field A
+approaching zero in one corner and field B in the opposite corner cannot create a
+false positive.
 
-- `min` on the solid side of the threshold → no cave anywhere in this chunk → it
-  stays uniform stone, never allocates, never meshes. This is what preserves the
-  phase 3 census, and most underground chunks take this branch.
-- `max` on the carved side → the whole chunk is hollow → uniform air.
-- Anything else does real work.
+- If every cell's interval has `a² + b² >= threshold²`, there is no cave anywhere
+  in the chunk: it stays uniform stone, never allocates and never meshes.
+- Anything else does real work and evaluates the trilinear reconstruction per voxel.
 
 > ⚠️ **Watch:** this bound is only valid because the reconstruction is
 > **trilinear**. Interpolating between lattice corners never leaves the range of
@@ -478,11 +498,14 @@ its margins widened by the band amplitude and nothing else changes. An unbounded
 generation cost — which is the trade phase 3 refused, and it should stay refused
 until there is measured frame time to spend on it.
 
-**Leave the surface alone.** Keep at least `SoilDepthVoxels` of clearance below
-the surface free of caves, and a floor near bedrock. Without the ceiling margin,
-caves open into grass fields as holes with dirt walls, and — more seriously —
-`Classify`'s stone margin stops being sound, which is an invariant
-`TerrainGeneratorTests` currently asserts.
+**Leave the surface alone except at deliberate mouths.** Keep at least
+`SoilDepthVoxels` of clearance below the surface free of ordinary cave carving,
+and a floor near bedrock. A rare coherent gate on recessed parts of the overhang
+field lets the tunnel continue through that ceiling and meet the outside; without
+that explicit exception, applying the local ceiling at every column seals every
+cave behind an unbroken shell and the phase's entrance criterion is impossible.
+`TerrainGeneratorTests` separately assert the floor, normal ceiling, mouth rarity
+and open-sky-to-deep-network connectivity.
 
 Three consequences to **check rather than assume**, because all three are already
 instrumented:
@@ -494,10 +517,10 @@ instrumented:
   but do not tune the player to clear every rise: rare cliffs and overhang faces
   are legitimate obstacles. The regression is ordinary terrain becoming broadly
   impassable, not a nonzero blocked bucket.
-- **`Walkthrough`'s footing metric compares the feet against `GetHeight`.** In a
-  cave the feet are legitimately 20 m below it, so the walk test will report the
-  player has fallen out of the world every time they go underground. It has to
-  become "feet against the topmost solid voxel actually generated in this column."
+- **`Walkthrough`'s footing metric used to compare the feet against `GetHeight`.**
+  In a cave the feet are legitimately 20 m below it, so it now scans loaded voxel
+  data downward and uses the first actual solid as ground, with the heightmap only
+  as a fallback when data is unavailable.
 - Spawn rides a raycast down onto the first real body, which lands it on a cave
   roof rather than inside the cave. That is correct; no change needed.
 

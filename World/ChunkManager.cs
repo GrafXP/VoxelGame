@@ -214,8 +214,9 @@ public partial class ChunkManager : Node3D
     }
 
     /// <summary>
-    /// Height of the ground in meters at a world position — the <i>top face</i> of
-    /// the topmost solid voxel, which is the Y a player's feet rest at.
+    /// Height of the primary heightmap in meters at a world position — the top
+    /// face of its surface voxel. Caves and overhangs can move the actual footing;
+    /// use <see cref="TryGroundBelow"/> when generated voxel data is available.
     ///
     /// The +1 is not cosmetic. <see cref="TerrainGenerator.SurfaceY"/> returns the
     /// index of the topmost solid voxel, and that voxel occupies
@@ -227,6 +228,50 @@ public partial class ChunkManager : Node3D
     public float SurfaceHeightMeters(float x, float z) =>
         (_generator.SurfaceY(Coords.WorldPosToVoxelAxis(x), Coords.WorldPosToVoxelAxis(z), 0) + 1)
         * VoxelConstants.VoxelSize;
+
+    /// <summary>
+    /// Finds the first generated solid voxel at or below a world position and
+    /// returns the Y of its top face. Unlike <see cref="SurfaceHeightMeters"/>,
+    /// this follows actual caves and overhangs. It returns false as soon as the
+    /// scan reaches data that is not loaded, so callers can fall back to the
+    /// analytic heightmap without inventing a floor through a missing chunk.
+    /// </summary>
+    public bool TryGroundBelow(float x, float y, float z, out float top)
+    {
+        int vx = Coords.WorldPosToVoxelAxis(x);
+        int vz = Coords.WorldPosToVoxelAxis(z);
+        int startY = Math.Min(
+            Coords.WorldPosToVoxelAxis(y),
+            VoxelConstants.WorldHeightVoxels - 1);
+
+        ChunkKey previousKey = new(int.MinValue, int.MinValue, int.MinValue);
+        Chunk? chunk = null;
+        for (int vy = startY; vy >= 0; vy--)
+        {
+            ChunkKey key = Coords.WorldToChunk(vx, vy, vz);
+            if (key != previousKey)
+            {
+                if (!_chunks.TryGetValue(key, out chunk))
+                {
+                    top = 0f;
+                    return false;
+                }
+                previousKey = key;
+            }
+
+            if (chunk!.Get(
+                    Coords.WorldToLocalAxis(vx),
+                    Coords.WorldToLocalAxis(vy),
+                    Coords.WorldToLocalAxis(vz)).IsSolid())
+            {
+                top = (vy + 1) * VoxelConstants.VoxelSize;
+                return true;
+            }
+        }
+
+        top = 0f;
+        return false;
+    }
 
     // ---- Main thread: the desired set ----
 
@@ -519,10 +564,29 @@ public partial class ChunkManager : Node3D
     {
         int vx = Coords.WorldPosToVoxelAxis(x);
         int vz = Coords.WorldPosToVoxelAxis(z);
-        int vy = _generator.SurfaceY(vx, vz, 0);
+        int surface = _generator.SurfaceY(vx, vz, 0);
+        int minY = Math.Max(0, surface - VoxelConstants.OverhangBandVoxels);
+        int maxY = Math.Min(
+            VoxelConstants.WorldHeightVoxels - 1,
+            surface + VoxelConstants.OverhangBandVoxels);
+        int minChunkY = Coords.WorldToChunkAxis(minY);
+        int maxChunkY = Coords.WorldToChunkAxis(maxY);
+        bool foundBody = false;
 
-        return _rendered.TryGetValue(Coords.WorldToChunk(vx, vy, vz), out ChunkRender? render)
-            && render.Body is not null;
+        for (int cy = minChunkY; cy <= maxChunkY; cy++)
+        {
+            var key = new ChunkKey(
+                Coords.WorldToChunkAxis(vx),
+                cy,
+                Coords.WorldToChunkAxis(vz));
+
+            if (!_chunks.TryGetValue(key, out Chunk? chunk)) return false;
+            if (chunk.IsUniform) continue;
+            if (!_rendered.TryGetValue(key, out ChunkRender? render) || render.Body is null) return false;
+            foundBody = true;
+        }
+
+        return foundBody;
     }
 
     // ---- Worker threads ----

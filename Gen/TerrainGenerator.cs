@@ -4,9 +4,8 @@ namespace VoxelGame;
 
 /// <summary>
 /// Turns a seed and a world position into voxels. A 2D heightmap is the primary
-/// driver, per PLAN.md phase 3: sampling 3D noise for all 32,768 voxels of a
-/// chunk is roughly 32x the work of sampling a 32×32 heightmap, and overhangs
-/// have to earn that. The 3D pass is deferred to the cave work in section 9.
+/// driver, per PLAN.md phase 3. Phase 5.2 adds 3D caves and overhangs on a coarse
+/// interpolated lattice while keeping the heightmap's whole-chunk early-outs.
 ///
 /// Engine-free and immutable, so a single instance serves every worker thread in
 /// phase 4 and the whole thing unit-tests without Godot.
@@ -18,6 +17,7 @@ public sealed class TerrainGenerator
     private readonly Noise _height;
     private readonly Noise _warpX;
     private readonly Noise _warpZ;
+    private readonly CaveCarver _carver;
 
     public TerrainGenerator(int seed = VoxelConstants.WorldSeed)
     {
@@ -29,6 +29,7 @@ public sealed class TerrainGenerator
         _height = new Noise(seed);
         _warpX = new Noise(seed ^ 0x51ED2701);
         _warpZ = new Noise(seed ^ 0x2F1B3A55);
+        _carver = new CaveCarver(seed);
     }
 
     public int Seed { get; }
@@ -50,7 +51,7 @@ public sealed class TerrainGenerator
         return HeightInBaseVoxels(wx * cell, wz * cell, cell) / (1 << lod);
     }
 
-    /// <summary>World Y of the topmost solid voxel, in the voxel grid of <paramref name="lod"/>.</summary>
+    /// <summary>World Y of the primary heightmap surface, in the voxel grid of <paramref name="lod"/>.</summary>
     public int SurfaceY(int wx, int wz, int lod) => (int)MathF.Floor(GetHeight(wx, wz, lod));
 
     /// <summary>
@@ -85,15 +86,42 @@ public sealed class TerrainGenerator
     /// </summary>
     public Chunk Generate(ChunkKey key, HeightCache column)
     {
-        switch (column.Classify(key.Y))
+        // Distant LODs deliberately remain a heightfield. Cave mouths disappearing
+        // when they leave LOD0 is an accepted phase-5.2 trade (PLAN.md 6.5).
+        if (key.Lod != 0)
         {
-            case ChunkFill.Air: return new Chunk(key, VoxelType.Air);
-            case ChunkFill.Stone: return new Chunk(key, VoxelType.Stone);
+            return GenerateHeightfield(key, column);
         }
 
-        var chunk = new Chunk(key, VoxelType.Air);
+        int band = VoxelConstants.OverhangBandVoxels;
+        ChunkFill heightFill = column.Classify(key.Y, band, cavePossible: false);
+        if (heightFill == ChunkFill.Air) return new Chunk(key, VoxelType.Air);
 
         int bottom = Coords.ChunkToWorldAxis(key.Y);
+        int top = bottom + Size - 1;
+        // The deep network stops at the protected ceiling. Surface chunks still
+        // sample the field because a rare recessed overhang region may act as an
+        // intentional mouth through that ceiling.
+        bool caveCanReachChunk = top >= VoxelConstants.CaveFloorVoxels;
+
+        CaveField? sampledCaves = caveCanReachChunk ? _carver.SampleCaves(key) : null;
+        bool cavePossible = sampledCaves?.MayContainTunnel == true;
+        CaveField? caves = cavePossible ? sampledCaves : null;
+
+        if (column.Classify(key.Y, band, cavePossible) == ChunkFill.Stone)
+        {
+            return new Chunk(key, VoxelType.Stone);
+        }
+
+        TrilinearField overhangs = _carver.SampleOverhangs(key);
+        TrilinearField? overhangsBelow = column.MinSurfaceY < bottom
+            ? _carver.SampleOverhangs(key.Offset(0, -1, 0))
+            : null;
+        TrilinearField? overhangsAbove = column.MaxSurfaceY + band > top
+            ? _carver.SampleOverhangs(key.Offset(0, 1, 0))
+            : null;
+
+        var chunk = new Chunk(key, VoxelType.Air);
         int seaLevel = VoxelConstants.SeaLevelVoxels >> key.Lod;
         int beach = VoxelConstants.BeachHeightVoxels >> key.Lod;
 
@@ -101,14 +129,43 @@ public sealed class TerrainGenerator
         for (int lx = 0; lx < Size; lx++)
         {
             int surface = column.SurfaceY(lx, lz);
+            // Only inspect above the chunk when a surface-connected soil profile
+            // can actually reach back into it. Far underground every solid here
+            // is stone, and a cave crossing the upper boundary starts a stone cave
+            // floor either way, so sampling another chunk would change no answer.
+            bool surfaceProfileCanReach = surface - band <= top + VoxelConstants.SoilDepthVoxels;
+            int start = surfaceProfileCanReach
+                ? Math.Min(top + VoxelConstants.SoilDepthVoxels, surface + band)
+                : top;
+            bool inSolidRun = false;
+            int runTop = int.MinValue;
 
-            // Negative when the whole column of this chunk is above the surface,
-            // which just skips the loop.
-            int topLocal = Math.Min(Size - 1, surface - bottom);
-
-            for (int ly = 0; ly <= topLocal; ly++)
+            for (int y = start; y >= bottom; y--)
             {
-                chunk.Set(lx, ly, lz, Material(bottom + ly, surface, seaLevel, beach));
+                bool solid = SolidAt(
+                    lx, lz, y, bottom, surface, caves, overhangsBelow, overhangs, overhangsAbove);
+
+                if (!solid)
+                {
+                    inSolidRun = false;
+                    continue;
+                }
+
+                if (!inSolidRun)
+                {
+                    runTop = y;
+                    inSolidRun = true;
+                }
+
+                if (y > top) continue;
+
+                // Only a run connected to the bounded surface band receives a
+                // surface profile. A new run under cave air is a cave floor and
+                // stays stone, even though it too has a topmost solid voxel.
+                VoxelType material = runTop >= surface - band
+                    ? Material(y, runTop, surface, seaLevel, beach)
+                    : VoxelType.Stone;
+                chunk.Set(lx, y - bottom, lz, material);
             }
         }
 
@@ -117,6 +174,114 @@ public sealed class TerrainGenerator
         // solid at all. Collapsing gets the 32 KB back and lets it skip meshing.
         chunk.TryCollapse();
         return chunk;
+    }
+
+    private Chunk GenerateHeightfield(ChunkKey key, HeightCache column)
+    {
+        switch (column.Classify(key.Y))
+        {
+            case ChunkFill.Air: return new Chunk(key, VoxelType.Air);
+            case ChunkFill.Stone: return new Chunk(key, VoxelType.Stone);
+        }
+
+        var chunk = new Chunk(key, VoxelType.Air);
+        int bottom = Coords.ChunkToWorldAxis(key.Y);
+        int seaLevel = VoxelConstants.SeaLevelVoxels >> key.Lod;
+        int beach = VoxelConstants.BeachHeightVoxels >> key.Lod;
+
+        for (int lz = 0; lz < Size; lz++)
+        for (int lx = 0; lx < Size; lx++)
+        {
+            int surface = column.SurfaceY(lx, lz);
+            int topLocal = Math.Min(Size - 1, surface - bottom);
+
+            for (int ly = 0; ly <= topLocal; ly++)
+            {
+                chunk.Set(lx, ly, lz, Material(bottom + ly, surface, surface, seaLevel, beach));
+            }
+        }
+
+        chunk.TryCollapse();
+        return chunk;
+    }
+
+    private static bool SolidAt(
+        int lx,
+        int lz,
+        int worldY,
+        int chunkBottom,
+        int surface,
+        CaveField? caves,
+        TrilinearField? overhangsBelow,
+        TrilinearField overhangs,
+        TrilinearField? overhangsAbove)
+    {
+        int band = VoxelConstants.OverhangBandVoxels;
+        bool solid;
+
+        if (worldY < surface - band)
+        {
+            solid = true;
+        }
+        else if (worldY > surface + band)
+        {
+            solid = false;
+        }
+        else
+        {
+            int localY = worldY - chunkBottom;
+            TrilinearField field = localY < Size
+                ? overhangs
+                : overhangsAbove ?? throw new InvalidOperationException("Missing overhang field above chunk.");
+            int sampleY = localY < Size ? localY : localY - Size;
+            float density = Math.Clamp(
+                field.Sample(lx, sampleY, lz) * VoxelConstants.OverhangStrength,
+                -1f,
+                1f);
+            solid = worldY <= surface + band * density;
+        }
+
+        if (!solid || caves is null) return solid;
+        if (worldY < VoxelConstants.CaveFloorVoxels) return true;
+        int ly = worldY - chunkBottom;
+        if ((uint)ly >= Size) return solid;
+
+        int ceiling = surface - band - VoxelConstants.CaveCeilingVoxels;
+        if (worldY > ceiling)
+        {
+            // The ceiling is absolute except at deliberately rare mouths. Keying
+            // the exception off the smooth overhang field produces coherent
+            // patches rather than per-voxel pinholes, and a negative value puts
+            // the opening in a recessed/undercut part of the surface.
+            float mouth = SampleOverhangAt(
+                lx, lz, surface, chunkBottom, overhangsBelow, overhangs, overhangsAbove);
+            if (mouth >= VoxelConstants.CaveMouthThreshold) return true;
+        }
+
+        return !caves.IsTunnel(lx, ly, lz);
+    }
+
+    private static float SampleOverhangAt(
+        int lx,
+        int lz,
+        int worldY,
+        int chunkBottom,
+        TrilinearField? overhangsBelow,
+        TrilinearField overhangs,
+        TrilinearField? overhangsAbove)
+    {
+        int localY = worldY - chunkBottom;
+        if (localY >= -Size && localY < 0 && overhangsBelow is not null)
+        {
+            return overhangsBelow.Sample(lx, localY + Size, lz);
+        }
+        if ((uint)localY < Size) return overhangs.Sample(lx, localY, lz);
+        if (localY >= Size && localY < 2 * Size && overhangsAbove is not null)
+        {
+            return overhangsAbove.Sample(lx, localY - Size, lz);
+        }
+
+        throw new InvalidOperationException("Cave mouth sampled outside the available surface lattice.");
     }
 
     /// <summary>
@@ -129,9 +294,9 @@ public sealed class TerrainGenerator
     /// thicker soil band in world terms, which is invisible — only the topmost
     /// voxel of a column is ever drawn.
     /// </summary>
-    private static VoxelType Material(int y, int surfaceY, int seaLevel, int beach)
+    private static VoxelType Material(int y, int runTop, int surfaceY, int seaLevel, int beach)
     {
-        int depth = surfaceY - y;
+        int depth = runTop - y;
 
         if (depth >= VoxelConstants.SoilDepthVoxels) return VoxelType.Stone;
         if (surfaceY <= seaLevel + beach) return VoxelType.Sand;

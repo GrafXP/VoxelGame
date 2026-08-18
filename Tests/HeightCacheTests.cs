@@ -151,4 +151,29 @@ public class HeightCacheTests
         // Chunk 7 (224..255) clears the spike.
         Assert.Equal(ChunkFill.Air, cache.Classify(7));
     }
+
+    [Fact]
+    public void OverhangBandWidensTheAirAndStoneMargins()
+    {
+        HeightCache cache = Flat(100);
+        const int band = 12;
+
+        // Chunk 3 begins above the heightmap but still intersects a possible bulge.
+        Assert.Equal(ChunkFill.Mixed, cache.Classify(3, band, cavePossible: false));
+        Assert.Equal(ChunkFill.Air, cache.Classify(4, band, cavePossible: false));
+
+        // A chunk must clear both the overhang band and soil depth before it is
+        // safe to collapse to uniform stone.
+        Assert.Equal(ChunkFill.Mixed, cache.Classify(2, band, cavePossible: false));
+        Assert.Equal(ChunkFill.Stone, cache.Classify(1, band, cavePossible: false));
+    }
+
+    [Fact]
+    public void APossibleCavePreventsUniformStoneClassification()
+    {
+        HeightCache cache = Flat(200);
+
+        Assert.Equal(ChunkFill.Stone, cache.Classify(1, 12, cavePossible: false));
+        Assert.Equal(ChunkFill.Mixed, cache.Classify(1, 12, cavePossible: true));
+    }
 }

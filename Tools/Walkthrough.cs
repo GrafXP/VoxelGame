@@ -13,10 +13,9 @@ namespace VoxelGame;
 /// are invisible from a screenshot:
 ///
 /// <list type="bullet">
-/// <item><b>Sinking.</b> Feet against the generator's own ground height, every
-/// tick. The capsule's lowest point is directly under its center, so the feet can
-/// never legitimately be below the ground of the column they stand in — any
-/// sustained gap is the player inside the world.</item>
+/// <item><b>Sinking.</b> Feet against the first loaded solid voxel below them,
+/// every tick. The capsule's lowest point is directly under its center, so a
+/// sustained positive gap is the player inside the generated world.</item>
 /// <item><b>Getting stuck.</b> Distance per second. Quarter-meter terrain steps
 /// constantly, and a capsule that cannot climb one turns a hillside into a wall
 /// without ever looking wrong in a still frame.</item>
@@ -135,7 +134,7 @@ public partial class Walkthrough : Node
             _started = true;
             _start = position;
             _previous = position;
-            _lastGround = _manager.SurfaceHeightMeters(position.X, position.Z);
+            _lastGround = GroundBelow(position);
 
             // Face +X, matching the flythrough's heading so the two tools cross
             // the same terrain.
@@ -195,7 +194,7 @@ public partial class Walkthrough : Node
     {
         _ticks++;
 
-        float ground = _manager.SurfaceHeightMeters(position.X, position.Z);
+        float ground = GroundBelow(position);
         float sink = ground - position.Y;
 
         if (sink > _worstSink) _worstSink = sink;
@@ -359,10 +358,24 @@ public partial class Walkthrough : Node
         var profile = new System.Text.StringBuilder();
         for (float ahead = 0f; ahead <= 2.0f; ahead += 0.25f)
         {
-            profile.Append($" {_manager.SurfaceHeightMeters(_stallAt.X + ahead, _stallAt.Z) - _stallAt.Y:+0.00;-0.00;0.00}");
+            float x = _stallAt.X + ahead;
+            float scanFrom = _stallAt.Y + VoxelConstants.StepHeightMeters + VoxelConstants.VoxelSize;
+            float ground = _manager.TryGroundBelow(x, scanFrom, _stallAt.Z, out float actual)
+                ? actual
+                : _manager.SurfaceHeightMeters(x, _stallAt.Z);
+            profile.Append($" {ground - _stallAt.Y:+0.00;-0.00;0.00}");
         }
 
         GD.Print($"  stall    : worst second ended at t={_stallSecond:F0} s, "
                + $"({_stallAt.X:F1}, {_stallAt.Y:F2}, {_stallAt.Z:F1}); ground ahead over 2 m:{profile}");
     }
+
+    private float GroundBelow(Vector3 feet) =>
+        _manager.TryGroundBelow(
+            feet.X,
+            feet.Y + VoxelConstants.VoxelSize,
+            feet.Z,
+            out float actual)
+            ? actual
+            : _manager.SurfaceHeightMeters(feet.X, feet.Z);
 }

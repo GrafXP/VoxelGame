@@ -82,10 +82,11 @@ dotnet test Tests/VoxelGame.Tests.csproj       # unit suite (engine-free, ~1 s)
                                                              # moon spend most of their arc above a
                                                              # horizontally-aimed 21 deg half-FOV
 & $godot --path $proj -- --hud --shot out.png            # include the normally-hidden debug HUD
+& $godot --path $proj -- --x -30 --z 12 --shot out.png   # start a debug run at a chosen column
 
 # Sprint the player in a straight line for N seconds. Reports distance against
 # what full speed would have covered, per-second progress (a stall averages away
-# to nothing), feet against the generator's own ground height, footing, jumps,
+# to nothing), feet against the first generated solid below them, footing, jumps,
 # frame times and shape-build cost. Every phase 5 bug was found here and none of
 # them were visible in a screenshot.
 & $godot --path $proj --resolution 1280x720 -- --walk 60
@@ -210,8 +211,9 @@ Meshing/
   NaiveMesher.cs       phase 1 mesher, kept only as the quad-count baseline
                        (nothing calls it any more; the number is in Phase status)
 Gen/
-  Noise.cs             Perlin + fBm + Nyquist octave clamp  (engine-free)
+  Noise.cs             2D/3D Perlin + fBm + Nyquist octave clamp  (engine-free)
   HeightCache.cs       per-column heightmap + min/max + ChunkFill  (engine-free)
+  CaveCarver.cs        trilinear 3D lattices + sound tunnel interval bound  (engine-free)
   TerrainGenerator.cs  GetHeight(wx,wz,lod), BuildColumn, Generate  (engine-free)
 World/
   ChunkJob.cs          job kinds + blocking priority JobQueue  (engine-free)
@@ -439,6 +441,33 @@ avoids the `.tscn` transform trap below.
   measures rain on 58% of frames at mean cover 0.51 — showers with edges, not a
   global effect. Intensity rides `AmountRatio`, the only one of `Amount`/`Emitting`/
   `AmountRatio` that does not restart the particle system.
-- Next: phase 5.2 — overhangs and caves. Then **5.3** water, **5.4** biomes and
+- **Debug HUD: done.** `Tools/DebugHud.cs` installs a readable F3 overlay with
+  live FPS/frame time, camera mode and chunk address, position/velocity/footing,
+  player counters, clock/sun/wetness, streaming queues and mesh accounting,
+  collider and cloud build timings, and managed/resident memory. It is visible in
+  interactive play and hidden from unattended tools unless `--hud` is supplied.
+- **Phase 5.2 — Overhangs and caves: done.** 171 tests green. `Noise` now has
+  deterministic bounded 3D gradient noise/fBm; `CaveCarver` samples three fields
+  on a 4-voxel trilinear lattice. Two broad fields carve on
+  `a² + b² < 0.03²`, producing a sparse connected network rather than blobs; the
+  third is anisotropic and folds only the bounded ±12-voxel surface band. The
+  interval bound reduces corresponding lattice cells rather than one loose range
+  for the whole chunk: **30 of 200 sampled chunks can contain a tunnel, 26
+  actually do, and 12 contain a 0.75 m × 2 m passage**. End to end, **155 of 187
+  deep chunks (82.9%) remain uniform stone and never allocate**.
+  Ordinary carving keeps an 8-voxel ceiling and floor. A rare coherent gate in a
+  recessed overhang patch provides intentional mouths; 135 of 123,904 sampled
+  columns breach the ceiling, and a flood-fill regression plus an ASCII vertical
+  slice prove the nearest deterministic mouth joins open sky to the deep network.
+  Surface walkability is now measured from generated topmost solids, not the
+  heightmap: 99.80% of approaches fit the 0.8 m step and the remaining 0.20% are
+  legitimate cliffs/overhangs/mouths, not a reason to raise the step.
+  `ChunkManager.TryGroundBelow` makes walkthrough footing follow cave floors, and
+  spawn parking clears the full overhang band. The single requested walkthrough
+  held worst sink to 0.015 m and had no frame stalls; its straight scripted line
+  later met non-walkable overhang terrain, which is now an expected world feature.
+  **60 s / 1440 m flight: p50 = p95 = 6.9 ms, p99 = 7.1 ms, max 16.4 ms, 0
+  frames over 33 ms.** 648 live mesh nodes, 143 uploads/s against 432/s capacity.
+- Next: **5.3** water, **5.4** biomes and
   plants, then phase 6 — world modification (DDA voxel raycast, brushes, dirty
   propagation to the neighbors whose padded snapshots just went stale).

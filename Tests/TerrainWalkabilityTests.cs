@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -31,16 +32,20 @@ public class TerrainWalkabilityTests(ITestOutputHelper output)
     private static int[] RiseHistogram(TerrainGenerator generator, int size)
     {
         int[] histogram = new int[16];
+        var columns = new Dictionary<(int X, int Z), HeightCache>();
+        var chunks = new Dictionary<ChunkKey, Chunk>();
 
         for (int z = 0; z < size; z++)
         for (int x = 0; x < size; x++)
         {
-            int here = generator.SurfaceY(x, z, 0);
+            int here = TopSolidY(generator, x, z, columns, chunks);
 
             int highest = here;
             for (int step = 1; step <= ProbeVoxels; step++)
             {
-                highest = System.Math.Max(highest, generator.SurfaceY(x + step, z, 0));
+                highest = System.Math.Max(
+                    highest,
+                    TopSolidY(generator, x + step, z, columns, chunks));
             }
 
             int rise = System.Math.Clamp(highest - here, 0, histogram.Length - 1);
@@ -48,6 +53,42 @@ public class TerrainWalkabilityTests(ITestOutputHelper output)
         }
 
         return histogram;
+    }
+
+    private static int TopSolidY(
+        TerrainGenerator generator,
+        int wx,
+        int wz,
+        Dictionary<(int X, int Z), HeightCache> columns,
+        Dictionary<ChunkKey, Chunk> chunks)
+    {
+        int cx = Coords.WorldToChunkAxis(wx);
+        int cz = Coords.WorldToChunkAxis(wz);
+        if (!columns.TryGetValue((cx, cz), out HeightCache? column))
+        {
+            column = generator.BuildColumn(cx, cz);
+            columns[(cx, cz)] = column;
+        }
+
+        int lx = Coords.WorldToLocalAxis(wx);
+        int lz = Coords.WorldToLocalAxis(wz);
+        int heightmap = column.SurfaceY(lx, lz);
+
+        for (int y = heightmap + VoxelConstants.OverhangBandVoxels;
+             y >= 0;
+             y--)
+        {
+            ChunkKey key = Coords.WorldToChunk(wx, y, wz);
+            if (!chunks.TryGetValue(key, out Chunk? chunk))
+            {
+                chunk = generator.Generate(key, column);
+                chunks[key] = chunk;
+            }
+
+            if (chunk.Get(lx, Coords.WorldToLocalAxis(y), lz).IsSolid()) return y;
+        }
+
+        throw new Xunit.Sdk.XunitException($"no bounded surface at ({wx}, {wz})");
     }
 
     [Fact]
