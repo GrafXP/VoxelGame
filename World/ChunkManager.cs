@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using Godot;
 
@@ -60,7 +61,15 @@ public partial class ChunkManager : Node3D
     private readonly ConcurrentQueue<Exception> _workerErrors = new();
 
     /// <summary>Main thread only.</summary>
-    private readonly Dictionary<ChunkKey, MeshInstance3D> _meshNodes = [];
+    private readonly Dictionary<ChunkKey, ChunkRender> _rendered = [];
+
+    /// <summary>
+    /// Chunks inside the collision radius that do not have a body yet, main thread
+    /// only. Kept as a set rather than rediscovered by scanning
+    /// <see cref="_rendered"/> every frame: it holds a handful of entries where
+    /// that holds hundreds.
+    /// </summary>
+    private readonly HashSet<ChunkKey> _missingColliders = [];
 
     /// <summary>Main thread only — columns already queued, so they are not queued twice.</summary>
     private readonly HashSet<long> _requestedColumns = [];
@@ -68,6 +77,7 @@ public partial class ChunkManager : Node3D
     /// <summary>Reused across evictions so a sweep allocates nothing.</summary>
     private readonly List<ChunkKey> _evictionScratch = [];
     private readonly List<long> _columnScratch = [];
+    private readonly List<ChunkKey> _colliderScratch = [];
 
     private readonly List<Thread> _workers = [];
 
@@ -90,6 +100,14 @@ public partial class ChunkManager : Node3D
     private bool _focusValid;
 
     /// <summary>
+    /// The chunk the collider ring was last centered on. Separate from
+    /// <see cref="_focusXZ"/> because the ring is 3D: a player falling down a
+    /// cliff changes no column but does need the bodies below them.
+    /// </summary>
+    private ChunkKey _colliderFocus;
+    private bool _colliderFocusValid;
+
+    /// <summary>
     /// Stand-ins for the chunks outside the world's vertical range. Below the
     /// floor reads as solid so the bottom of the world does not grow a face; above
     /// the ceiling reads as air. Never mutated, so sharing them across threads is
@@ -104,11 +122,20 @@ public partial class ChunkManager : Node3D
 
     public int LoadedColumns => _columns.Count;
     public int LoadedChunks => _chunks.Count;
-    public int MeshNodes => _meshNodes.Count;
+    public int MeshNodes => _rendered.Count;
     public int PendingJobs => _jobs.Count;
     public int PendingResults => _results.Count;
     public long TotalUploads { get; private set; }
     public long TotalEvictions { get; private set; }
+
+    public int Colliders { get; private set; }
+    public int PendingColliders => _missingColliders.Count;
+    public long TotalColliderBuilds { get; private set; }
+    public long TotalColliderFrees { get; private set; }
+
+    /// <summary>Worst single shape build, in milliseconds — the anti-hitch number.</summary>
+    public double WorstColliderMs { get; private set; }
+    public double TotalColliderMs { get; private set; }
 
     public override void _Ready()
     {
@@ -161,7 +188,16 @@ public partial class ChunkManager : Node3D
             Evict(chunkX, chunkZ);
         }
 
+        var focus = new ChunkKey(chunkX, chunkY, chunkZ);
+        if (focus != _colliderFocus || !_colliderFocusValid)
+        {
+            _colliderFocus = focus;
+            _colliderFocusValid = true;
+            RefreshColliderRing(focus);
+        }
+
         DrainResults(chunkX, chunkZ);
+        BuildColliders(focus);
         ReportWorkerErrors();
     }
 
@@ -178,11 +214,18 @@ public partial class ChunkManager : Node3D
     }
 
     /// <summary>
-    /// Surface height in meters at a world position. Used to place the camera and,
-    /// in phase 5, to drop the player onto the ground.
+    /// Height of the ground in meters at a world position — the <i>top face</i> of
+    /// the topmost solid voxel, which is the Y a player's feet rest at.
+    ///
+    /// The +1 is not cosmetic. <see cref="TerrainGenerator.SurfaceY"/> returns the
+    /// index of the topmost solid voxel, and that voxel occupies
+    /// <c>[y, y+1)</c> — so its own coordinate is the height of the ground one
+    /// voxel <i>below</i> where you stand. Phase 5 spends this number against
+    /// measured feet positions, where a quarter meter of disagreement reads as the
+    /// player sinking into the world.
     /// </summary>
     public float SurfaceHeightMeters(float x, float z) =>
-        _generator.SurfaceY(Coords.WorldPosToVoxelAxis(x), Coords.WorldPosToVoxelAxis(z), 0)
+        (_generator.SurfaceY(Coords.WorldPosToVoxelAxis(x), Coords.WorldPosToVoxelAxis(z), 0) + 1)
         * VoxelConstants.VoxelSize;
 
     // ---- Main thread: the desired set ----
@@ -223,13 +266,18 @@ public partial class ChunkManager : Node3D
         int limit = EvictRadius * EvictRadius;
 
         _evictionScratch.Clear();
-        foreach ((ChunkKey key, MeshInstance3D node) in _meshNodes)
+        foreach ((ChunkKey key, ChunkRender render) in _rendered)
         {
             if (HorizontalDistanceSquared(key.X, key.Z, chunkX, chunkZ) <= limit) continue;
-            node.QueueFree();
+            FreeCollider(render);
+            render.Node.QueueFree();
             _evictionScratch.Add(key);
         }
-        foreach (ChunkKey key in _evictionScratch) _meshNodes.Remove(key);
+        foreach (ChunkKey key in _evictionScratch)
+        {
+            _rendered.Remove(key);
+            _missingColliders.Remove(key);
+        }
         TotalEvictions += _evictionScratch.Count;
 
         _evictionScratch.Clear();
@@ -286,30 +334,40 @@ public partial class ChunkManager : Node3D
 
     private void Upload(MeshResult result)
     {
+        ChunkKey key = result.Key;
+
         // A column can be evicted and re-requested while an old mesh job is still
-        // in flight, so a node may already be here. The newer data wins.
-        if (_meshNodes.Remove(result.Key, out MeshInstance3D? previous))
+        // in flight, so a node may already be here. The newer data wins, and its
+        // collider goes with it — a stale body is worse than no body.
+        if (_rendered.Remove(key, out ChunkRender? previous))
         {
-            previous.QueueFree();
+            FreeCollider(previous);
+            previous.Node.QueueFree();
         }
 
-        (float ox, float oy, float oz) = result.Key.OriginMeters;
+        (float ox, float oy, float oz) = key.OriginMeters;
         var node = new MeshInstance3D
         {
-            Name = $"C{result.Key.X}_{result.Key.Y}_{result.Key.Z}",
+            Name = $"C{key.X}_{key.Y}_{key.Z}",
             Mesh = result.Data.ToArrayMesh(),
             MaterialOverride = _material,
 
             // The mesher emits unit-cube coordinates; world scale lands here and
             // nowhere else, so this same line serves every LOD level later.
             Transform = new Transform3D(
-                Basis.Identity.Scaled(Vector3.One * result.Key.VoxelScale),
+                Basis.Identity.Scaled(Vector3.One * key.VoxelScale),
                 new Vector3(ox, oy, oz)),
         };
 
         AddChild(node);
-        _meshNodes[result.Key] = node;
+        _rendered[key] = new ChunkRender(node, result.Data.Vertices, result.Data.Indices);
         TotalUploads++;
+
+        if (_colliderFocusValid
+            && CollisionRing.ShouldBuild(key, _colliderFocus.X, _colliderFocus.Y, _colliderFocus.Z))
+        {
+            _missingColliders.Add(key);
+        }
     }
 
     private void ReportWorkerErrors()
@@ -320,6 +378,151 @@ public partial class ChunkManager : Node3D
         {
             GD.PushError($"Chunk worker failed: {error}");
         }
+    }
+
+    // ---- Main thread: collision ----
+
+    /// <summary>
+    /// Recenters the collider ring: frees the bodies that fell out of the keep
+    /// radius and marks the chunks that came into the build radius.
+    ///
+    /// Runs only when the player changes chunk, which at sprint speed is about
+    /// once a second.
+    /// </summary>
+    private void RefreshColliderRing(ChunkKey focus)
+    {
+        _colliderScratch.Clear();
+        foreach ((ChunkKey key, ChunkRender render) in _rendered)
+        {
+            if (render.Body is not null)
+            {
+                if (!CollisionRing.ShouldKeep(key, focus.X, focus.Y, focus.Z))
+                {
+                    FreeCollider(render);
+                }
+                continue;
+            }
+
+            if (CollisionRing.ShouldBuild(key, focus.X, focus.Y, focus.Z))
+            {
+                _colliderScratch.Add(key);
+            }
+        }
+
+        foreach (ChunkKey key in _colliderScratch) _missingColliders.Add(key);
+
+        // Chunks that left the build radius before their turn came up are simply
+        // no longer wanted; dropping them here keeps the set small enough that
+        // picking the nearest is a trivial scan.
+        _missingColliders.RemoveWhere(key => !CollisionRing.ShouldBuild(key, focus.X, focus.Y, focus.Z));
+    }
+
+    /// <summary>
+    /// Builds up to <see cref="VoxelConstants.CollisionBuildsPerFrame"/> shapes,
+    /// nearest first — the same budgeting argument as mesh uploads, for the same
+    /// reason: a <c>ConcavePolygonShape3D</c> over a chunk's ~8,600 triangles is
+    /// not free, and a ring's worth of them arriving on one frame is a hitch.
+    /// </summary>
+    private void BuildColliders(ChunkKey focus)
+    {
+        for (int built = 0; built < VoxelConstants.CollisionBuildsPerFrame && _missingColliders.Count > 0; built++)
+        {
+            ChunkKey nearest = default;
+            long best = long.MaxValue;
+            foreach (ChunkKey key in _missingColliders)
+            {
+                long distance = CollisionRing.DistanceSquared(key, focus.X, focus.Y, focus.Z);
+                if (distance >= best) continue;
+                best = distance;
+                nearest = key;
+            }
+
+            _missingColliders.Remove(nearest);
+
+            // The chunk may have been evicted or re-uploaded since it was marked.
+            if (_rendered.TryGetValue(nearest, out ChunkRender? render) && render.Body is null)
+            {
+                BuildCollider(nearest, render);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Turns one chunk's mesh into a static trimesh body.
+    ///
+    /// PLAN.md phase 5 says to use the triangles the mesher already produced and
+    /// not to mesh twice, so the vertices and indices are the mesher's own —
+    /// <see cref="ChunkRender"/> holds them from upload precisely for this. The
+    /// alternative, reading them back out of the <see cref="ArrayMesh"/>, is a
+    /// synchronous GPU readback in the middle of a frame.
+    ///
+    /// Scale is baked into the face positions rather than put on the body's
+    /// transform. Scaled collision shapes are a well-known source of subtle
+    /// physics misbehavior, and the shape is built once while the transform is
+    /// consulted forever.
+    /// </summary>
+    private void BuildCollider(ChunkKey key, ChunkRender render)
+    {
+        long started = Stopwatch.GetTimestamp();
+
+        Vector3[] vertices = render.Vertices;
+        int[] indices = render.Indices;
+        float scale = key.VoxelScale;
+
+        var faces = new Vector3[indices.Length];
+        for (int i = 0; i < indices.Length; i++)
+        {
+            faces[i] = vertices[indices[i]] * scale;
+        }
+
+        var shape = new ConcavePolygonShape3D();
+        shape.SetFaces(faces);
+
+        (float ox, float oy, float oz) = key.OriginMeters;
+        var body = new StaticBody3D
+        {
+            Name = $"B{key.X}_{key.Y}_{key.Z}",
+            Position = new Vector3(ox, oy, oz),
+        };
+        body.AddChild(new CollisionShape3D { Shape = shape });
+
+        AddChild(body);
+        render.Body = body;
+        Colliders++;
+        TotalColliderBuilds++;
+
+        double elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        TotalColliderMs += elapsed;
+        if (elapsed > WorstColliderMs) WorstColliderMs = elapsed;
+    }
+
+    private void FreeCollider(ChunkRender render)
+    {
+        if (render.Body is null) return;
+
+        render.Body.QueueFree();
+        render.Body = null;
+        Colliders--;
+        TotalColliderFrees++;
+    }
+
+    /// <summary>
+    /// Whether the ground at a world position is actually there to stand on — the
+    /// chunk holding the surface voxel is meshed <i>and</i> carries a body.
+    ///
+    /// This is the spawn-safety gate from PLAN.md phase 5. Terrain height is known
+    /// analytically from the seed long before any of it exists as geometry, so
+    /// dropping the player on the generator's answer alone drops them through a
+    /// world that has not loaded yet — every launch, reliably.
+    /// </summary>
+    public bool CollisionReadyAt(float x, float z)
+    {
+        int vx = Coords.WorldPosToVoxelAxis(x);
+        int vz = Coords.WorldPosToVoxelAxis(z);
+        int vy = _generator.SurfaceY(vx, vz, 0);
+
+        return _rendered.TryGetValue(Coords.WorldToChunk(vx, vy, vz), out ChunkRender? render)
+            && render.Body is not null;
     }
 
     // ---- Worker threads ----
@@ -467,6 +670,29 @@ public partial class ChunkManager : Node3D
 
 /// <summary>A finished mesh waiting for its trip through the main thread.</summary>
 public readonly record struct MeshResult(ChunkKey Key, MeshData Data);
+
+/// <summary>
+/// One chunk's presence in the scene: the mesh node, the geometry it was built
+/// from, and its collision body once the player gets close enough to need one.
+///
+/// Holding the vertices and indices after upload is what lets collision reuse the
+/// mesher's own triangles (PLAN.md phase 5) without a GPU readback. The normals
+/// and colors are <i>not</i> kept — the <see cref="ArrayMesh"/> owns those — which
+/// is most of the array bytes, so a loaded chunk carries about 50 KB here rather
+/// than 130 KB.
+/// </summary>
+internal sealed class ChunkRender(MeshInstance3D node, Vector3[] vertices, int[] indices)
+{
+    public MeshInstance3D Node { get; } = node;
+
+    /// <summary>Mesher output in unit-cube coordinates; scale is applied per level.</summary>
+    public Vector3[] Vertices { get; } = vertices;
+
+    public int[] Indices { get; } = indices;
+
+    /// <summary>Null until this chunk enters the collision radius.</summary>
+    public StaticBody3D? Body { get; set; }
+}
 
 /// <summary>
 /// Finished meshes, ordered so the main thread uploads the nearest ones first.

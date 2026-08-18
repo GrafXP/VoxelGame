@@ -115,6 +115,164 @@ public static class VoxelConstants
     /// <summary>Surfaces no higher than this above the water line are sand, not grass.</summary>
     public const int BeachHeightVoxels = 4;
 
+    // ---- The player (PLAN.md phase 5) ----
+    //
+    // Deliberately in meters rather than voxels. A person is 1.8 m tall whatever
+    // the grid does, and expressing the capsule in voxels would resize the player
+    // the moment VoxelSize is swept — which is exactly the experiment these
+    // constants exist to keep cheap.
+
+    /// <summary>Total capsule height, caps included — 1.8 m, 7.2 voxels.</summary>
+    public const float PlayerHeightMeters = 1.8f;
+
+    /// <summary>Capsule radius — 0.3 m, 1.2 voxels.</summary>
+    public const float PlayerRadiusMeters = 0.3f;
+
+    /// <summary>Eye height above the feet. The body origin is the feet, not the center.</summary>
+    public const float PlayerEyeHeightMeters = 1.62f;
+
+    public const float WalkSpeed = 4.5f;
+
+    public const float SprintSpeed = 8.0f;
+
+    /// <summary>
+    /// Not 9.81. Real gravity makes a jump hang for most of a second, which reads
+    /// as floating; every platformer that feels good runs 2–3x Earth. Paired with
+    /// <see cref="JumpHeightMeters"/> below, the apex arrives in 0.32 s.
+    /// </summary>
+    public const float PlayerGravity = 24.0f;
+
+    /// <summary>
+    /// Apex of a standing jump — 1.2 m, so you clear a 4-voxel wall and,
+    /// with <see cref="StepHeightMeters"/> underneath it, most of what terrain
+    /// throws at you without either.
+    /// </summary>
+    public const float JumpHeightMeters = 1.2f;
+
+    /// <summary>Downward speed cap, so a fall through a hole in the world stays diagnosable.</summary>
+    public const float TerminalVelocity = 60f;
+
+    /// <summary>
+    /// Grace period after leaving the ground during which a jump still counts.
+    ///
+    /// Not a nicety here. Running over voxel terrain at speed means leaving the
+    /// ground constantly — every descending quarter-meter ledge throws the player
+    /// a few centimeters into the air — and a strict on-the-floor test silently
+    /// swallows jumps for a measured third of the time.
+    /// </summary>
+    public const float CoyoteSeconds = 0.12f;
+
+    public const float GroundAcceleration = 60f;
+
+    /// <summary>Air control. Weak enough that a jump commits you, strong enough to correct.</summary>
+    public const float AirAcceleration = 12f;
+
+    public const float GroundFriction = 50f;
+
+    /// <summary>
+    /// How high an obstacle the player walks over instead of into. This is the
+    /// constant that makes quarter-meter voxels livable: terrain steps constantly,
+    /// and a capsule blocked by a riser turns every hillside into a wall.
+    ///
+    /// Chosen against the measured terrain rather than copied from Minecraft's
+    /// 0.6 m. <c>TerrainWalkabilityTests</c> histograms the rise a walker meets
+    /// over one probe length: 98.7% of the world is flat or a single voxel, 99.97%
+    /// is within two, and the worst case anywhere is exactly three — 0.75 m. A
+    /// 0.6 m allowance therefore clears two voxels and leaves 0.03% of the world
+    /// as invisible walls; 0.8 m clears all three and leaves none.
+    /// </summary>
+    public const float StepHeightMeters = 0.8f;
+
+    /// <summary>
+    /// How far past its own radius the step probe looks ahead. A capsule's lowest
+    /// point is directly under its center, so a probe shorter than
+    /// <see cref="PlayerRadiusMeters"/> comes back down onto the face it was
+    /// trying to climb and reports a wall — the step never happens and hillsides
+    /// become walls. Measured: at 0.13 m of probe the landing normal came back as
+    /// (-0.97, 0.26, 0), which is the riser, not its top.
+    /// </summary>
+    public const float StepProbeSkinMeters = 0.05f;
+
+    /// <summary>
+    /// Distance a single step carries the body forward — far enough to put the
+    /// capsule's center over the ledge instead of on its edge.
+    /// </summary>
+    public const float StepAdvanceMeters = PlayerRadiusMeters + StepProbeSkinMeters;
+
+    /// <summary>
+    /// Fraction of the speed given up while repaying the ground a step covered for
+    /// free.
+    ///
+    /// A step advances <see cref="StepAdvanceMeters"/> in one tick where the tick
+    /// was worth about a sixth of that, so stair-stepped ground is <i>faster</i>
+    /// than flat ground without this — measured at 116% of the distance a sprint
+    /// should cover. Repaying at half speed rather than by freezing outright keeps
+    /// the average honest without making the motion stutter.
+    /// </summary>
+    public const float StepDebtRepayFraction = 0.5f;
+
+    /// <summary>
+    /// Collision margin. The risk register (PLAN.md section 8) names raising this
+    /// as the first response to jitter on trimesh seams, so it starts an order of
+    /// magnitude above Godot's 0.001 default rather than waiting for the symptom.
+    /// </summary>
+    public const float PlayerSafeMargin = 0.01f;
+
+    /// <summary>
+    /// Steepest contact still counted as ground, in degrees. Godot's default 45°
+    /// is meant for smooth terrain; a cubic voxel world has no slopes at all —
+    /// every triangle is either horizontal or vertical.
+    ///
+    /// So an in-between normal never means "a steep hillside". It means the
+    /// capsule's rounded bottom is resting on the <i>edge</i> where a ledge's top
+    /// face meets its riser, and the contact normal is the direction from that
+    /// edge to the capsule's center — measured at 47°, which the 45° default
+    /// rejects. Rejecting it says the player is standing on a wall: they are
+    /// reported airborne while visibly standing still, jumps are swallowed, and
+    /// the step probe refuses to climb a ledge it is already touching.
+    ///
+    /// 60° accepts every edge contact and still rejects a real vertical face,
+    /// whose normal has essentially no Y at all.
+    /// </summary>
+    public const float PlayerFloorMaxAngleDegrees = 60f;
+
+    public const float MouseSensitivity = 0.0022f;
+
+    /// <summary>Gap left under the feet when dropping the player in, so the first
+    /// physics tick resolves downward instead of out of a wall.</summary>
+    public const float SpawnClearanceMeters = 0.05f;
+
+    /// <summary>Give up waiting for terrain and spawn on the generator's height anyway.</summary>
+    public const float SpawnTimeoutSeconds = 20f;
+
+    // ---- Collision streaming (PLAN.md phase 5) ----
+
+    /// <summary>
+    /// Collision shapes are built this far out and no further — 3 chunks, 24 m.
+    /// Trimesh bodies are the most expensive thing per chunk in the project, and
+    /// the player can only ever touch the few around them.
+    /// </summary>
+    public const int CollisionRadiusChunks = 3;
+
+    /// <summary>
+    /// Bodies survive one chunk further out than they are built, so a player
+    /// pacing across a boundary does not rebuild the same shape every step.
+    /// </summary>
+    public const int CollisionKeepRadiusChunks = CollisionRadiusChunks + 1;
+
+    /// <summary>
+    /// Per-frame cap on shape builds, for the same reason
+    /// <see cref="MeshUploadsPerFrame"/> exists: a <c>ConcavePolygonShape3D</c>
+    /// builds a BVH over ~8,600 triangles, which is main-thread work that must not
+    /// arrive all at once.
+    ///
+    /// Measured at 2.3 ms mean and 11.8 ms worst per shape — a third of a 6.9 ms
+    /// frame each, far more expensive than a mesh upload. Two per frame put three
+    /// frames over 33 ms in a minute of sprinting; one per frame is still 60/s of
+    /// capacity against a measured demand of 8/s.
+    /// </summary>
+    public const int CollisionBuildsPerFrame = 1;
+
     // ---- Derived. Never write these numbers out by hand. ----
 
     public const int ChunkSizeSquared = ChunkSize * ChunkSize;

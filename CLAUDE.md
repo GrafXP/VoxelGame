@@ -49,12 +49,22 @@ dotnet test Tests/VoxelGame.Tests.csproj       # unit suite (engine-free, ~1 s)
 # Render a frame to a PNG and quit — the only way to check visuals without a human.
 # From phase 4 it waits for streaming to go quiet before shooting; a fixed frame
 # count photographs an empty sky, because the world is built by worker threads.
+# From phase 5 it shoots from the player's eyes unless --freecam is also passed.
 & $godot --path $proj --resolution 1280x720 -- --shot C:\path\to\out.png
+& $godot --path $proj --resolution 1280x720 -- --freecam --shot C:\path\to\out.png
 
 # Fly in a straight line for N seconds and print frame-time percentiles, stall
 # count and memory drift. This is how "no stalls" gets checked — a 200 ms hitch
 # every few seconds is glaring in motion and invisible in an average frame rate.
+# Implies --freecam: it measures streaming, not the player.
 & $godot --path $proj --resolution 1280x720 -- --fly 60
+
+# Sprint the player in a straight line for N seconds. Reports distance against
+# what full speed would have covered, per-second progress (a stall averages away
+# to nothing), feet against the generator's own ground height, footing, jumps,
+# frame times and shape-build cost. Every phase 5 bug was found here and none of
+# them were visible in a screenshot.
+& $godot --path $proj --resolution 1280x720 -- --walk 60
 ```
 
 Notes that cost time to rediscover:
@@ -103,6 +113,18 @@ These are verified against 4.7.1 specifically, not recalled from documentation.
   `GD.Print(-cam.GlobalTransform.Basis.Z)` — that is the forward vector.
 - Godot resolves a C# script to a class **by file name**, so the top-level class
   name must match its file.
+- **`FloorMaxAngle`'s 45° default is wrong for cubic voxels.** A voxel world has
+  no slopes: every triangle is horizontal or vertical, so an in-between contact
+  normal never means "steep hillside" — it means a capsule's rounded bottom is
+  resting on the *edge* where a ledge's top meets its riser, and the normal points
+  from that edge to the capsule center. Measured at 47°, which the default
+  rejects, so the player was reported airborne while standing still, jumps were
+  swallowed, and the step probe refused ledges it was already touching. 60°
+  accepts every edge contact and still rejects a real wall (normal Y ≈ 0).
+- **`move_and_slide` zeroes the velocity against a wall every tick.** Anything
+  that derives a probe distance from the current velocity therefore shrinks below
+  the collision margin while blocked and stops seeing the obstacle at all. Probe
+  with the motion the player is *asking* for, not the motion they have.
 
 ## Layout
 
@@ -128,14 +150,28 @@ Gen/
   TerrainGenerator.cs  GetHeight(wx,wz,lod), BuildColumn, Generate  (engine-free)
 World/
   ChunkJob.cs          job kinds + blocking priority JobQueue  (engine-free)
-  ChunkManager.cs      streaming, worker pool, eviction, frame budget
-Player/DebugFlyCamera.cs
-Tools/Screenshot.cs    `-- --shot <path>`; waits for the world to settle first
-Tools/Flythrough.cs    `-- --fly <seconds>`; frame-time and memory measurement
+  ChunkManager.cs      streaming, worker pool, eviction, frame budget, colliders
+  CollisionRing.cs     which chunks carry a body; build/keep radii  (engine-free)
+Player/
+  DebugFlyCamera.cs    phase 0 free-fly view, now only active when it is Current
+  PlayerController.cs  CharacterBody3D, look, move, step, spawn safety
+  PlayerMotion.cs      accelerate / brake / jump velocity  (engine-free)
+  MouseCapture.cs      shared capture state, so the two cameras cannot disagree
+Tools/
+  CommandLine.cs       the `--` arg surface in one place
+  Screenshot.cs        `-- --shot <path>`; waits for the world to settle first
+  Flythrough.cs        `-- --fly <seconds>`; streaming measurement (implies --freecam)
+  Walkthrough.cs       `-- --walk <seconds>`; player measurement
+  RunStats.cs          frame percentiles, memory drift, GC counts
 Tests/                 xunit; NOT in the .sln and excluded from the game csproj
 Scenes/Main.tscn
-Main.cs                bootstrap — stands up ChunkManager, places the camera
+Main.cs                bootstrap — ChunkManager, player, camera toggle (F)
 ```
+
+There is no `Scenes/Player.tscn` (PLAN.md §7 sketches one). The player builds its
+capsule, head and camera in `_Ready` from `VoxelConstants` instead, so the body
+dimensions have one definition rather than two that can drift apart — and it
+avoids the `.tscn` transform trap below.
 
 ## Conventions
 
@@ -203,5 +239,39 @@ Main.cs                bootstrap — stands up ChunkManager, places the camera
   0.84 against 0.56 for everything else, so beaches clip to near-white once sun
   and ambient are added. Sand is 17.8% of the surface — measured, so the material
   rule is right and only the color is too hot.
-- Next: phase 5 — the player (`CharacterBody3D`, collision on near chunks only,
-  spawn only once the chunks underneath have loaded).
+- **Phase 5 — The player: done.** 118 unit tests green. `CharacterBody3D` with a
+  1.8 m capsule, named input actions in `project.godot`, collision built only
+  within 3 chunks from **the triangles the mesher already produced** —
+  `ChunkRender` keeps the vertices and indices after upload (~50 KB/chunk; the
+  normals and colors stay with the `ArrayMesh`) so nothing is meshed twice and
+  nothing is read back off the GPU mid-frame. Spawn waits for a real body under
+  the spawn column, then rides a raycast down onto it.
+  **60 s / 462 m of sprinting: 97% of the distance full speed would cover, 0 of
+  59 seconds stalled, worst sink 0.000 m, 65 m climbed, all 14 jumps registered,
+  p50 = p95 = p99 = max = 6.9 ms over 8,209 frames.** The phase 4 flythrough is
+  unchanged at max 7.1 ms, and `uploads − evictions == mesh nodes` still holds.
+  **Every phase 5 bug was invisible in a screenshot and obvious in `--walk`.** In
+  order: the step probe descended onto the riser it was climbing (probe shorter
+  than the capsule radius — the capsule's lowest point is under its center, so it
+  must reach *past* the face); lifting without advancing left the body hovering
+  and falling back (0.44 m hop per 0.25 m step); the 45° floor angle rejected
+  ledge edges (see gotchas); and a velocity-derived probe stopped detecting walls
+  once `move_and_slide` had zeroed the velocity, dead-stopping the player for a
+  full second on climbable ground.
+  `StepHeightMeters` is **0.8, not Minecraft's 0.6**, chosen from measurement:
+  `TerrainWalkabilityTests` histograms the rise a walker meets over one probe
+  length — 98.7% of the world is flat or one voxel, 99.97% within two, worst case
+  anywhere exactly three (0.75 m). 0.6 m leaves 0.03% of the world as invisible
+  walls; 0.8 m leaves none. That test is a regression guard on terrain shaping.
+  A step advances the body `radius + skin` in one tick, which made stair-stepped
+  ground **faster** than flat (measured 116% of ideal); `StepDebtRepayFraction`
+  walks it back off at half speed, restoring 97%.
+  `CollisionBuildsPerFrame` is **1**: a `ConcavePolygonShape3D` over a chunk costs
+  2.0 ms mean / 11.8 ms worst, far more than a mesh upload, and 2 per frame put
+  three frames over 33 ms in a minute. Demand is ~9/s against 60/s of capacity.
+  Known, not currently costly: each build allocates a ~103 KB faces array, which
+  is over .NET's 85 KB large-object threshold, so ~54 MB/min goes to the LOH and
+  drives ~16 gen-2 collections a minute. No frame over 33 ms in the runs above,
+  but pool the array if that ever changes.
+- Next: phase 6 — world modification (DDA voxel raycast, brushes, dirty
+  propagation to the neighbors whose padded snapshots just went stale).

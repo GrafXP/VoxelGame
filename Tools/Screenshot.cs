@@ -13,8 +13,6 @@ namespace VoxelGame;
 /// </summary>
 public partial class Screenshot : Node
 {
-    private const string Flag = "--shot";
-
     /// <summary>Frames the world gets to settle before giving up and shooting anyway.</summary>
     private const int SettleTimeoutFrames = 3600;
 
@@ -29,21 +27,8 @@ public partial class Screenshot : Node
     private ChunkManager? _world;
 
     /// <summary>True when <c>--shot &lt;path&gt;</c> was passed after a bare <c>--</c>.</summary>
-    public static bool Requested(out string path)
-    {
-        string[] args = OS.GetCmdlineUserArgs();
-        for (int i = 0; i < args.Length - 1; i++)
-        {
-            if (args[i] == Flag)
-            {
-                path = args[i + 1];
-                return true;
-            }
-        }
-
-        path = "";
-        return false;
-    }
+    public static bool Requested(out string path) =>
+        CommandLine.TryGetValue(CommandLine.ShotFlag, out path);
 
     public static void InstallIfRequested(Node parent, ChunkManager? world = null)
     {
