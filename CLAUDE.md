@@ -13,12 +13,11 @@ workflow, and the engine gotchas that have already cost time once.
   verified — not before starting the next one.
 - **Verify, don't assume.** Every phase so far has had at least one thing that
   looked obviously correct and wasn't. Build it, run it, look at it.
-- **`--walk` is not deterministic; judge it as a distribution.** Collider
-  availability depends on worker-thread timing, and a different collider arrival
-  changes the player's path, which compounds. Both phase 5 and 5.1 stall in roughly
-  a third of runs. Run it 5+ times before believing a difference, and diff against
-  a same-size sample of the previous commit — a single run has already been
-  mistaken for a property once (see phase 5).
+- **`--walk` is not deterministic.** Collider availability depends on worker-thread
+  timing, and a different collider arrival changes the player's path, which
+  compounds. A single run is a smoke check, not a distribution. Per the current
+  project workflow, run it once unless the user explicitly requests a batch; do
+  not silently turn verification into five repeated walkthroughs.
 
 ## Toolchain (verified 2026-08-17)
 
@@ -307,8 +306,10 @@ avoids the `.tscn` transform trap below.
   step stays below it, and `TerrainGeneratorTests` asserts that.
 - **Phase 4 — Streaming and threading: done.** 99 unit tests green. 10 worker
   threads, load radius 8 chunks as a **disc** (a square's corners sit 1.41x the
-  view distance out, a third more columns for terrain you cannot see), jobs
-  cancelled past radius 9, data evicted past radius 10.
+  view distance out, a third more columns for terrain you cannot see), jobs and
+  data retained through radius 10. Cancelling jobs at radius 9 while keeping their
+  request records to radius 10 was fixed in phase 5.2: returning toward one of
+  those cancelled columns could otherwise leave it permanently unmeshed.
   **3 minutes / 4320 m of straight-line flight: p50 = p95 = p99 = 6.9 ms, max
   7.1 ms, 0 frames over 33 ms across 25,489 frames.** Memory flat — managed
   −0.2 MB/min, resident +0.7 MB/min (the +4.7 MB/min seen at 60 s is warm-up
@@ -455,19 +456,29 @@ avoids the `.tscn` transform trap below.
   for the whole chunk: **30 of 200 sampled chunks can contain a tunnel, 26
   actually do, and 12 contain a 0.75 m × 2 m passage**. End to end, **155 of 187
   deep chunks (82.9%) remain uniform stone and never allocate**.
-  Ordinary carving keeps an 8-voxel ceiling and floor. A rare coherent gate in a
-  recessed overhang patch provides intentional mouths; 135 of 123,904 sampled
-  columns breach the ceiling, and a flood-fill regression plus an ASCII vertical
-  slice prove the nearest deterministic mouth joins open sky to the deep network.
-  Surface walkability is now measured from generated topmost solids, not the
-  heightmap: 99.80% of approaches fit the 0.8 m step and the remaining 0.20% are
-  legitimate cliffs/overhangs/mouths, not a reason to raise the step.
+  Ordinary carving keeps an 8-voxel ceiling and floor. The original mouth rule
+  intersected a narrow tunnel with an unrelated rare overhang gate: its flood-fill
+  test proved one voxel component reached daylight, but the resulting diagonal
+  pinhole was neither discoverable nor guaranteed usable. Surface crossings now
+  widen the same cave field from radius 0.03 to 0.05 and keep that widened throat
+  for 4 m below the protected ceiling. The regression requires 0.5–2% of sampled
+  surface columns to breach and floods the full 0.75 m x 2 m player volume from
+  open sky to grounded deep-cave clearance, rather than flooding single voxels.
+  Surface walkability is measured from generated topmost solids rather than the
+  heightmap; the distribution regression remains green while preserving legitimate
+  cliffs, overhangs and mouths instead of requiring every approach to be walkable.
   `ChunkManager.TryGroundBelow` makes walkthrough footing follow cave floors, and
-  spawn parking clears the full overhang band. The single requested walkthrough
-  held worst sink to 0.015 m and had no frame stalls; its straight scripted line
-  later met non-walkable overhang terrain, which is now an expected world feature.
-  **60 s / 1440 m flight: p50 = p95 = 6.9 ms, p99 = 7.1 ms, max 16.4 ms, 0
-  frames over 33 ms.** 648 live mesh nodes, 143 uploads/s against 432/s capacity.
+  spawn parking clears the full overhang band. A single 20 s walkthrough aimed
+  across the widened mouth covered 119 m, descended 3 m below its spawn level,
+  held worst sink to 0.021 m and had no steady-state frame stalls.
+  Streaming now counts active worker jobs when deciding that the world is settled,
+  and cancellation shares the eviction radius so cancelled request records cannot
+  leave permanent interior holes. The outer 64 m LOD0 boundary is hidden by depth
+  fog from 42–61 m until section 6 supplies the planned distant rings.
+  The pre-followup 60 s flight baseline was p50/p95 6.9 ms, p99 7.1 ms, max
+  16.4 ms and zero frames over 33 ms. The one requested post-fix walkthrough held
+  the same 6.9 ms steady-state p99 with zero stalls and 767 live mesh nodes, still
+  inside the risk register's expected 600–1,100 range.
 - Next: **5.3** water, **5.4** biomes and
   plants, then phase 6 — world modification (DDA voxel raycast, brushes, dirty
   propagation to the neighbors whose padded snapshots just went stale).

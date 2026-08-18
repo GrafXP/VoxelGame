@@ -129,14 +129,16 @@ public class WeatherTests(ITestOutputHelper output)
     public void EveryEffectMovesInTheRightDirectionWithWetness()
     {
         Assert.True(Weather.CloudThreshold(1f) < Weather.CloudThreshold(0f), "rain did not thicken the deck");
-        Assert.True(Weather.FogDensity(1f) > Weather.FogDensity(0f), "rain did not close the fog in");
+        Assert.True(Weather.FogDepthBegin(1f) < Weather.FogDepthBegin(0f), "rain did not bring the fog nearer");
+        Assert.True(Weather.FogDepthEnd(1f) < Weather.FogDepthEnd(0f), "rain did not shorten visibility");
         Assert.True(Weather.SunTransmission(1f) < Weather.SunTransmission(0f), "rain did not dim the sun");
     }
 
     [Fact]
-    public void ClearWeatherLeavesPhaseFourValuesUntouched()
+    public void ClearWeatherUsesTheConfiguredOuterRingFade()
     {
-        Assert.Equal(VoxelConstants.FogDensityClear, Weather.FogDensity(0f), 6);
+        Assert.Equal(VoxelConstants.FogDepthBeginClear, Weather.FogDepthBegin(0f), 6);
+        Assert.Equal(VoxelConstants.FogDepthEndClear, Weather.FogDepthEnd(0f), 6);
         Assert.Equal(1f, Weather.SunTransmission(0f), 6);
         Assert.Equal(VoxelConstants.CloudThresholdClear, Weather.CloudThreshold(0f), 6);
     }

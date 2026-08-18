@@ -31,8 +31,8 @@ public readonly record struct ChunkJob(ChunkJobKind Kind, ChunkKey Key)
 
 /// <summary>
 /// The worker queue: blocking, and ordered by distance to the player so the
-/// chunks about to come into view are built before the ones behind the player's
-/// head (PLAN.md phase 4).
+/// nearby chunks finish before the outer ring (PLAN.md phase 4). Priority is
+/// radial and deliberately has no facing-direction input.
 ///
 /// A plain <see cref="System.Collections.Concurrent.BlockingCollection{T}"/>
 /// would give the blocking half but not the ordering, and ordering is the half

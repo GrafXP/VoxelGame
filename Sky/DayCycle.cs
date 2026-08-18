@@ -169,6 +169,8 @@ public partial class DayCycle : Node
         // wet plastic.
         _sun.ShadowEnabled = true;
         _environment.FogEnabled = true;
+        _environment.FogMode = Godot.Environment.FogModeEnum.Depth;
+        _environment.FogDensity = VoxelConstants.FogMaxDensity;
         _environment.AmbientLightSource = Godot.Environment.AmbientSource.Sky;
 
         // THE bug of this phase, and it was invisible in every still frame taken
@@ -251,10 +253,11 @@ public partial class DayCycle : Node
         // horizon is a bright orange while the ground is barely lit, so undimmed
         // fog is three times brighter than the terrain it covers and the landscape
         // dissolves into haze at 40 m instead of silhouetting against the sky. The
-        // factor reaches 1 in daylight, so midday fog is exactly what phase 4
-        // shipped.
+        // factor reaches 1 in daylight. Distance is handled separately below by
+        // depth fog, which must hide LOD0's finite outer edge.
         _environment.FogLightColor = horizon * (0.4f + 0.6f * skyLight);
-        _environment.FogDensity = Weather.FogDensity(Wetness);
+        _environment.FogDepthBegin = Weather.FogDepthBegin(Wetness);
+        _environment.FogDepthEnd = Weather.FogDepthEnd(Wetness);
     }
 
     /// <summary>

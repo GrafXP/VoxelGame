@@ -81,10 +81,15 @@ public sealed class Weather
         return CloudThreshold(quantized);
     }
 
-    /// <summary>Fog density for a given wetness. Rain closes the world in.</summary>
-    public static float FogDensity(float wetness) =>
-        VoxelConstants.FogDensityClear
-        + (VoxelConstants.FogDensityRain - VoxelConstants.FogDensityClear) * wetness;
+    /// <summary>Where depth fog begins. Rain closes the world in from nearby.</summary>
+    public static float FogDepthBegin(float wetness) =>
+        VoxelConstants.FogDepthBeginClear
+        + (VoxelConstants.FogDepthBeginRain - VoxelConstants.FogDepthBeginClear) * wetness;
+
+    /// <summary>Where depth fog reaches full opacity.</summary>
+    public static float FogDepthEnd(float wetness) =>
+        VoxelConstants.FogDepthEndClear
+        + (VoxelConstants.FogDepthEndRain - VoxelConstants.FogDepthEndClear) * wetness;
 
     /// <summary>
     /// How much of the sun survives the overcast. Not linear in wetness: the

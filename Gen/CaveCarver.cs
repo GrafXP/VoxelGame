@@ -117,14 +117,11 @@ public sealed class TrilinearField
 /// </summary>
 public sealed class CaveField
 {
-    private static readonly float ThresholdSquared =
-        VoxelConstants.CaveThreshold * VoxelConstants.CaveThreshold;
-
     public CaveField(TrilinearField first, TrilinearField second)
     {
         First = first;
         Second = second;
-        MayContainTunnel = ComputeMayContainTunnel();
+        MayContainTunnel = MayContain(VoxelConstants.CaveThreshold);
     }
 
     public TrilinearField First { get; }
@@ -137,14 +134,25 @@ public sealed class CaveField
     /// </summary>
     public bool MayContainTunnel { get; }
 
-    public bool IsTunnel(int lx, int ly, int lz)
+    public bool IsTunnel(int lx, int ly, int lz) =>
+        IsTunnel(lx, ly, lz, VoxelConstants.CaveThreshold);
+
+    /// <summary>
+    /// Tests the same two-field tunnel at a caller-selected radius. Surface mouths
+    /// use a wider radius than the deep network to provide usable clearance.
+    /// </summary>
+    public bool IsTunnel(int lx, int ly, int lz, float radius)
     {
         float a = First.Sample(lx, ly, lz);
         float b = Second.Sample(lx, ly, lz);
-        return a * a + b * b < ThresholdSquared;
+        return a * a + b * b < radius * radius;
     }
 
-    private bool ComputeMayContainTunnel()
+    /// <summary>
+    /// Sound interval lower bound for an arbitrary tunnel radius. This keeps the
+    /// uniform-chunk skip valid when the surface uses its wider mouth radius.
+    /// </summary>
+    public bool MayContain(float radius)
     {
         // Reducing the whole 9³ lattice to one interval is sound but extremely
         // loose: field A can approach zero in one corner and field B in another.
@@ -159,7 +167,7 @@ public sealed class CaveField
             First.CellRange(cx, cy, cz, out float minA, out float maxA);
             Second.CellRange(cx, cy, cz, out float minB, out float maxB);
             float lower = DistanceToZeroSquared(minA, maxA) + DistanceToZeroSquared(minB, maxB);
-            if (lower < ThresholdSquared) return true;
+            if (lower < radius * radius) return true;
         }
 
         return false;

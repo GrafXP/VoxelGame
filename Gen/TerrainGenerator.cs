@@ -105,7 +105,13 @@ public sealed class TerrainGenerator
         bool caveCanReachChunk = top >= VoxelConstants.CaveFloorVoxels;
 
         CaveField? sampledCaves = caveCanReachChunk ? _carver.SampleCaves(key) : null;
-        bool cavePossible = sampledCaves?.MayContainTunnel == true;
+        int lowestMouth = column.MinSurfaceY - band
+            - VoxelConstants.CaveCeilingVoxels
+            - VoxelConstants.CaveMouthDepthVoxels;
+        bool mouthCanReachChunk = top >= lowestMouth;
+        bool cavePossible = sampledCaves?.MayContainTunnel == true
+            || mouthCanReachChunk
+            && sampledCaves?.MayContain(VoxelConstants.CaveMouthRadius) == true;
         CaveField? caves = cavePossible ? sampledCaves : null;
 
         if (column.Classify(key.Y, band, cavePossible) == ChunkFill.Stone)
@@ -114,9 +120,6 @@ public sealed class TerrainGenerator
         }
 
         TrilinearField overhangs = _carver.SampleOverhangs(key);
-        TrilinearField? overhangsBelow = column.MinSurfaceY < bottom
-            ? _carver.SampleOverhangs(key.Offset(0, -1, 0))
-            : null;
         TrilinearField? overhangsAbove = column.MaxSurfaceY + band > top
             ? _carver.SampleOverhangs(key.Offset(0, 1, 0))
             : null;
@@ -143,7 +146,7 @@ public sealed class TerrainGenerator
             for (int y = start; y >= bottom; y--)
             {
                 bool solid = SolidAt(
-                    lx, lz, y, bottom, surface, caves, overhangsBelow, overhangs, overhangsAbove);
+                    lx, lz, y, bottom, surface, caves, overhangs, overhangsAbove);
 
                 if (!solid)
                 {
@@ -212,7 +215,6 @@ public sealed class TerrainGenerator
         int chunkBottom,
         int surface,
         CaveField? caves,
-        TrilinearField? overhangsBelow,
         TrilinearField overhangs,
         TrilinearField? overhangsAbove)
     {
@@ -247,41 +249,10 @@ public sealed class TerrainGenerator
         if ((uint)ly >= Size) return solid;
 
         int ceiling = surface - band - VoxelConstants.CaveCeilingVoxels;
-        if (worldY > ceiling)
-        {
-            // The ceiling is absolute except at deliberately rare mouths. Keying
-            // the exception off the smooth overhang field produces coherent
-            // patches rather than per-voxel pinholes, and a negative value puts
-            // the opening in a recessed/undercut part of the surface.
-            float mouth = SampleOverhangAt(
-                lx, lz, surface, chunkBottom, overhangsBelow, overhangs, overhangsAbove);
-            if (mouth >= VoxelConstants.CaveMouthThreshold) return true;
-        }
-
-        return !caves.IsTunnel(lx, ly, lz);
-    }
-
-    private static float SampleOverhangAt(
-        int lx,
-        int lz,
-        int worldY,
-        int chunkBottom,
-        TrilinearField? overhangsBelow,
-        TrilinearField overhangs,
-        TrilinearField? overhangsAbove)
-    {
-        int localY = worldY - chunkBottom;
-        if (localY >= -Size && localY < 0 && overhangsBelow is not null)
-        {
-            return overhangsBelow.Sample(lx, localY + Size, lz);
-        }
-        if ((uint)localY < Size) return overhangs.Sample(lx, localY, lz);
-        if (localY >= Size && localY < 2 * Size && overhangsAbove is not null)
-        {
-            return overhangsAbove.Sample(lx, localY - Size, lz);
-        }
-
-        throw new InvalidOperationException("Cave mouth sampled outside the available surface lattice.");
+        float radius = worldY > ceiling - VoxelConstants.CaveMouthDepthVoxels
+            ? VoxelConstants.CaveMouthRadius
+            : VoxelConstants.CaveThreshold;
+        return !caves.IsTunnel(lx, ly, lz, radius);
     }
 
     /// <summary>

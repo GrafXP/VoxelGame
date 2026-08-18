@@ -38,19 +38,19 @@ public partial class ChunkManager : Node3D
     private static readonly int LoadRadius = VoxelConstants.ViewDistanceChunks;
 
     /// <summary>
-    /// A queued job is abandoned past this. One chunk of hysteresis beyond the
-    /// load radius keeps a player pacing back and forth across a boundary from
-    /// cancelling and re-queueing the same work forever.
-    /// </summary>
-    private static readonly int CancelRadius = LoadRadius + 1;
-
-    /// <summary>
-    /// Chunk data, columns and nodes are freed past this. Wider than
-    /// <see cref="CancelRadius"/> because meshing a chunk at the rim reads
-    /// neighbors one chunk further out, and evicting those mid-job would make the
-    /// rim mesh against air and grow walls.
+    /// Chunk data, columns and nodes are freed past this. Two chunks of hysteresis
+    /// beyond the load radius keep a player pacing across a boundary from
+    /// rebuilding the same terrain forever, and preserve neighbors while a rim
+    /// chunk is being meshed.
     /// </summary>
     private static readonly int EvictRadius = LoadRadius + 2;
+
+    /// <summary>
+    /// A queued job is abandoned only once its request record is evicted too.
+    /// Cancelling one ring earlier used to leave the record alive without a job,
+    /// so returning toward recently visited terrain produced permanent holes.
+    /// </summary>
+    private static readonly int CancelRadius = EvictRadius;
 
     private readonly TerrainGenerator _generator = new();
     private readonly JobQueue _jobs = new();
@@ -80,6 +80,7 @@ public partial class ChunkManager : Node3D
     private readonly List<ChunkKey> _colliderScratch = [];
 
     private readonly List<Thread> _workers = [];
+    private int _activeJobs;
 
     /// <summary>
     /// The player's chunk X and Z packed into one long, so a worker reads a
@@ -123,7 +124,8 @@ public partial class ChunkManager : Node3D
     public int LoadedColumns => _columns.Count;
     public int LoadedChunks => _chunks.Count;
     public int MeshNodes => _rendered.Count;
-    public int PendingJobs => _jobs.Count;
+    /// <summary>Queued plus currently executing worker jobs.</summary>
+    public int PendingJobs => _jobs.Count + Volatile.Read(ref _activeJobs);
     public int PendingResults => _results.Count;
     public long TotalUploads { get; private set; }
     public long TotalEvictions { get; private set; }
@@ -595,6 +597,7 @@ public partial class ChunkManager : Node3D
     {
         while (_jobs.TryTake(out ChunkJob job))
         {
+            Interlocked.Increment(ref _activeJobs);
             try
             {
                 // The player may have walked away between queueing and now. This
@@ -615,6 +618,10 @@ public partial class ChunkManager : Node3D
             catch (Exception error)
             {
                 _workerErrors.Enqueue(error);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _activeJobs);
             }
         }
     }

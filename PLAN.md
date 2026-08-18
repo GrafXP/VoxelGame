@@ -112,7 +112,8 @@ CaveLatticeVoxels      = 4        // 9^3 samples per chunk instead of 32^3
 CaveWavelengthMeters   = 48f
 CaveOctaves            = 1        // broad network; finer fields defeat the uniform-chunk bound
 CaveThreshold          = 0.03f    // a²+b² < threshold² -> sparse, player-sized tunnels
-CaveMouthThreshold     = -0.20f   // rare recessed patches let the tunnel meet open sky
+CaveMouthRadius        = 0.05f    // widen the same tunnel field while it meets open sky
+CaveMouthDepthVoxels   = 16       // keep the widened throat 4 m below the ceiling handoff
 CaveCeilingVoxels      = 8        // >= SoilDepthVoxels, or caves open into grass fields
 CaveFloorVoxels        = 8
 OverhangBandVoxels     = 12       // bounded, so HeightCache.Classify survives
@@ -440,13 +441,21 @@ surface and that fraction was measured.
 > band into overhangs. The configured cave field is deliberately broad and sparse:
 > a 200-chunk lattice census finds 30 possible / 26 actually occupied chunks, and
 > the end-to-end terrain census keeps **155 of 187 deep chunks (82.9%) uniform
-> stone without allocating**. A rare overhang-field gate is the deliberate
-> exception to the protected cave ceiling; a flood-fill test proves the resulting
-> mouth joins open sky to the deep network, rather than ending as an enclosed hole.
-> The 60 s flythrough holds p50/p95 at 6.9 ms, p99 at 7.1 ms, max 16.4 ms and zero
-> frames over 33 ms. Live mesh nodes rise from ~376 to 648, within the risk
-> register's expected 600–1,100 range. `TryGroundBelow` now makes walkthrough
-> footing follow generated voxels in caves, and F3 shows the same state live.
+> stone without allocating**. The original rare overhang-field gate was replaced
+> after playtesting found no discoverable entrances: where the tunnel reaches the
+> protected surface shell, the same two-field network widens from radius 0.03 to
+> 0.05 and stays wide for 4 m below the ceiling handoff. A flood-fill regression
+> now proves both open-sky/deep-network connectivity and floods the full 0.75 m x
+> 2 m player volume through the throat rather than accepting a pinhole.
+> The pre-followup 60 s flythrough held p50/p95 at 6.9 ms, p99 at 7.1 ms, max
+> 16.4 ms and zero frames over 33 ms. After widening usable entrances, the single
+> requested walkthrough kept a 6.9 ms steady-state p99 with zero stalls and 767
+> live mesh nodes, within the risk register's expected 600–1,100 range.
+> `TryGroundBelow` makes walkthrough footing follow generated voxels in caves, and
+> F3 shows the same state live. Streaming cancellation now shares the eviction
+> radius so a cancelled request cannot leave a permanent interior hole, active
+> worker jobs participate in the settle condition, and depth fog hides the finite
+> 64 m outer edge until section 6's LOD rings are built.
 
 The first phase where the world stops being a heightfield, and therefore the
 first phase that can undo phase 3's economics. Phase 3 is cheap because
@@ -500,12 +509,14 @@ until there is measured frame time to spend on it.
 
 **Leave the surface alone except at deliberate mouths.** Keep at least
 `SoilDepthVoxels` of clearance below the surface free of ordinary cave carving,
-and a floor near bedrock. A rare coherent gate on recessed parts of the overhang
-field lets the tunnel continue through that ceiling and meet the outside; without
-that explicit exception, applying the local ceiling at every column seals every
-cave behind an unbroken shell and the phase's entrance criterion is impossible.
-`TerrainGeneratorTests` separately assert the floor, normal ceiling, mouth rarity
-and open-sky-to-deep-network connectivity.
+and a floor near bedrock. When the tunnel itself reaches that shell, widen its
+two-field radius from 0.03 to 0.05 until it meets the outside and keep that radius
+for 4 m below the ceiling handoff so standing clearance cannot pinch at the join.
+Using the same field guarantees the opening continues into the network; the earlier
+requirement that an unrelated recessed-overhang gate overlap it made the few
+openings too narrow and hard to find. `TerrainGeneratorTests` separately assert the
+floor, normal ceiling, a 0.5–2% surface-mouth band, open-sky/deep-network
+connectivity and a full player-volume path through the throat.
 
 Three consequences to **check rather than assume**, because all three are already
 instrumented:

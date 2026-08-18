@@ -244,7 +244,11 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
         output.WriteLine($"cave-mouth ceiling breaches: {mouthColumns}/{sampledColumns} columns");
         output.WriteLine($"nearest cave mouth column: {nearestMouth}");
         Assert.True(undercutColumns > 0, "the 3D surface term still produced a pure heightfield");
-        Assert.InRange(mouthColumns, 1, sampledColumns / 50);
+        // Mouths need to be common enough to discover inside one loaded region,
+        // but still occupy less than two percent of the surface. The old
+        // overhang-intersection gate produced only 135 breach columns here and a
+        // flood fill could pass through a connection a player would never find.
+        Assert.InRange(mouthColumns, sampledColumns / 200, sampledColumns / 50);
     }
 
     [Fact]
@@ -264,10 +268,10 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
     [Fact]
     public void AGeneratedMouthConnectsTheDeepNetworkToOpenSky()
     {
-        // The nearest deterministic mouth to spawn after the phase-5.2 tuning.
-        // Build a 3x3-column volume around it, then flood from the protected
-        // ceiling breach. Reaching both sides proves this is an entrance rather
-        // than an enclosed pinhole.
+        // A deterministic mouth near spawn. Build a 3x3-column volume around it,
+        // then flood from the protected ceiling breach. Reaching both sides and
+        // finding player-sized clearance in the same component proves this is a
+        // usable entrance rather than an enclosed or one-voxel pinhole.
         const int MouthX = 48;
         const int MouthZ = -100;
         const int MinChunkX = 0;
@@ -372,7 +376,7 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
         bool reachedSky = false;
         bool reachedDeepCave = false;
 
-        while (queue.Count > 0 && !(reachedSky && reachedDeepCave))
+        while (queue.Count > 0)
         {
             int index = queue.Dequeue();
             int x = index % width;
@@ -396,6 +400,97 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
 
         Assert.True(reachedSky, "mouth component never reached open sky");
         Assert.True(reachedDeepCave, "mouth component never reached the deep tunnel network");
+
+        // Flood configuration space too: each point represents the feet of a
+        // 3x3x8-voxel player volume. A voxel flood alone can squeeze through a
+        // pinhole, reach the sky, then find an unrelated clear patch outdoors.
+        int playerVoxels = (int)MathF.Ceiling(
+            VoxelConstants.PlayerHeightMeters / VoxelConstants.VoxelSize);
+        int lowestHeight = int.MaxValue;
+        int highestHeight = int.MinValue;
+        foreach (int height in heights)
+        {
+            lowestHeight = Math.Min(lowestHeight, height);
+            highestHeight = Math.Max(highestHeight, height);
+        }
+
+        int minFootY = Math.Max(
+            1,
+            lowestHeight - VoxelConstants.OverhangBandVoxels
+                - VoxelConstants.CaveCeilingVoxels - Size);
+        int maxFootY = Math.Min(
+            VoxelConstants.WorldHeightVoxels - playerVoxels,
+            highestHeight + VoxelConstants.OverhangBandVoxels + 1);
+        int footLevels = maxFootY - minFootY + 1;
+        var fitVisited = new bool[width * depth * footLevels];
+        var fitState = new byte[fitVisited.Length];
+        var fitQueue = new Queue<int>();
+
+        int EncodeFit(int x, int y, int z) => ((y - minFootY) * depth + z) * width + x;
+        bool Fits(int x, int y, int z)
+        {
+            if (x < 1 || x >= width - 1 || z < 1 || z >= depth - 1) return false;
+            if (y < minFootY || y > maxFootY) return false;
+
+            int fitIndex = EncodeFit(x, y, z);
+            if (fitState[fitIndex] != 0) return fitState[fitIndex] == 2;
+
+            for (int dy = 0; dy < playerVoxels; dy++)
+            for (int dz = -1; dz <= 1; dz++)
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                int voxelIndex = Encode(x + dx, y + dy, z + dz);
+                if (visited[voxelIndex]) continue;
+                fitState[fitIndex] = 1;
+                return false;
+            }
+            fitState[fitIndex] = 2;
+            return true;
+        }
+
+        void EnqueueFit(int x, int y, int z)
+        {
+            if (!Fits(x, y, z)) return;
+            int index = EncodeFit(x, y, z);
+            if (fitVisited[index]) return;
+            fitVisited[index] = true;
+            fitQueue.Enqueue(index);
+        }
+
+        // This plane is above the highest possible generated surface, so it is
+        // one connected open-sky seed rather than a hand-picked mouth voxel.
+        for (int z = 1; z < depth - 1; z++)
+        for (int x = 1; x < width - 1; x++)
+        {
+            EnqueueFit(x, maxFootY, z);
+        }
+
+        bool playerSized = false;
+        while (fitQueue.Count > 0 && !playerSized)
+        {
+            int index = fitQueue.Dequeue();
+            int x = index % width;
+            int z = index / width % depth;
+            int y = index / (width * depth) + minFootY;
+            int height = heights[z * width + x];
+
+            if (y <= height - VoxelConstants.OverhangBandVoxels
+                    - VoxelConstants.CaveCeilingVoxels
+                && Voxel(minX + x, y - 1, minZ + z).IsSolid())
+            {
+                playerSized = true;
+                break;
+            }
+
+            EnqueueFit(x - 1, y, z);
+            EnqueueFit(x + 1, y, z);
+            EnqueueFit(x, y - 1, z);
+            EnqueueFit(x, y + 1, z);
+            EnqueueFit(x, y, z - 1);
+            EnqueueFit(x, y, z + 1);
+        }
+
+        Assert.True(playerSized, "no grounded 0.75 m x 2 m path reaches the deep cave from open sky");
     }
 
     // ---- The underground skip ----

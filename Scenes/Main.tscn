@@ -19,7 +19,11 @@ ambient_light_energy = 0.35
 tonemap_mode = 2
 fog_enabled = true
 fog_light_color = Color(0.65, 0.72, 0.82, 1)
-fog_density = 0.004
+; Depth fog deliberately reaches full opacity before LOD0's 64 m loaded edge.
+fog_mode = 1
+fog_density = 1.0
+fog_depth_begin = 41.6
+fog_depth_end = 60.8
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_main")

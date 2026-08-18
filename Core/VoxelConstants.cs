@@ -199,11 +199,20 @@ public static class VoxelConstants
     public const float CaveThreshold = 0.03f;
 
     /// <summary>
-    /// Rare cave-mouth gate on the raw overhang field. The normal ceiling remains
-    /// intact everywhere else; sufficiently recessed surface regions let the same
-    /// tunnel field continue through it and meet the outside world.
+    /// Radius of the cave field while it crosses the protected surface shell.
+    /// Wider than <see cref="CaveThreshold"/> so a tunnel that reaches daylight
+    /// opens into a visible, player-sized mouth instead of a one-voxel pinhole.
+    /// The mouth still follows the same two fields as the deep tunnel, so it is a
+    /// widened continuation of the network rather than an unrelated surface hole.
     /// </summary>
-    public const float CaveMouthThreshold = -0.2f;
+    public const float CaveMouthRadius = 0.05f;
+
+    /// <summary>
+    /// How far the widened mouth continues below the protected ceiling. Without
+    /// this throat, the radius snapped back to the narrow deep tunnel at exactly
+    /// the point a standing player needed vertical clearance.
+    /// </summary>
+    public const int CaveMouthDepthVoxels = 16;
 
     /// <summary>Stone kept below the lowest possible surface before carving may begin.</summary>
     public const int CaveCeilingVoxels = 8;
@@ -501,11 +510,24 @@ public static class VoxelConstants
     // by recoloring the sky — which in turn only works because DayCycle sets the
     // sky's process mode to Realtime. See SunPath.SkyLight and CLAUDE.md.
 
-    /// <summary>Fog density in clear weather — the value phase 3 shipped in <c>Main.tscn</c>.</summary>
-    public const float FogDensityClear = 0.004f;
+    /// <summary>
+    /// Depth fog reaches full opacity. Unlike the old 0.004 exponential fog, this
+    /// guarantees that the finite LOD0 terrain ring disappears before its 64 m
+    /// boundary. LOD eventually replaces the boundary rather than the fog hiding it.
+    /// </summary>
+    public const float FogMaxDensity = 1f;
 
-    /// <summary>Fog density in the heaviest rain. Weather closes the world in.</summary>
-    public const float FogDensityRain = 0.016f;
+    /// <summary>Clear-weather fade begins across the outer third of the LOD0 ring.</summary>
+    public const float FogDepthBeginClear = ViewDistanceChunks * ChunkWorldSize * 0.65f;
+
+    /// <summary>Clear-weather terrain is fully hidden before the loaded edge.</summary>
+    public const float FogDepthEndClear = ViewDistanceChunks * ChunkWorldSize * 0.95f;
+
+    /// <summary>Heavy rain brings the near edge of the fog inward.</summary>
+    public const float FogDepthBeginRain = 20f;
+
+    /// <summary>Heavy rain closes visibility completely at this distance.</summary>
+    public const float FogDepthEndRain = 40f;
 
     /// <summary>
     /// Wavelength of the weather field, in seconds — how long one swing from dry
