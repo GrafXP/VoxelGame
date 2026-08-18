@@ -137,6 +137,9 @@ WaterGravityScale      = 0.25f
 
 // 5.4 - biomes and plants
 BiomeWavelengthMeters  = 1024f    // a biome must be larger than the view distance
+BiomeReliefWavelengthMeters = 1280f
+BiomeVariationWavelengthMeters = 180f
+BiomePatchWavelengthMeters = 48f
 BiomeTintSteps         = 16       // quantized, or the greedy merge key stops matching
 PlantSpacingMeters     = 6f
 MaxPlantRadiusVoxels   = 12       // sets the padded scan: 56^2 columns, not 32^2
@@ -471,7 +474,7 @@ surface and that fraction was measured.
 > with another noise octave. Plateaus, basins and terraces blend toward a local
 > height anchor to form real shelves; ridges follow the underlying range. The
 > existing cave and overhang fields then cut these larger masses. The classifier's
-> six-voxel slope margin remains green, while the walkability census deliberately
+> eight-voxel slope margin remains green, while the walkability census deliberately
 > permits a 0.416% tail above the player's step allowance—cliffs are terrain, not
 > a movement-system failure.
 
@@ -680,11 +683,16 @@ first and get verified on their own before a single tree exists.
 
 #### Part A — biomes
 
-Two very-low-frequency 2D fields, temperature and moisture, looked up in a small
-Whittaker-style table: Plains, Forest, Desert, Tundra, Mountains. Beaches already
-fall out of height against sea level and are not a biome. Sample at a wavelength
-an order of magnitude beyond the view distance — around 1 km — so that a biome is
-a place you travel through rather than a patch you step over.
+Three very-low-frequency 2D fields — temperature, moisture and broad relief — are
+looked up in a Whittaker-style table: Plains, Meadow, Forest, Woodland, Desert,
+Steppe, Savanna, Jungle, Taiga, Swamp, Tundra, Mountains, Badlands and Alpine.
+Beaches already fall out of height against sea level and are not a biome. Sample
+at a wavelength an order of magnitude beyond the view distance — around 1 km —
+so that a biome is a place you travel through rather than a patch you step over.
+A slower 180 m variation field changes the expression of a biome (roughness,
+soil, rock exposure and vegetation density), while a 48 m field selects connected
+surface-material patches. These fields vary a biome internally without replacing
+the continuously blended large-scale identity.
 
 > ⚠️ **Watch:** **blend the parameters, never switch the type.** The classic
 > border artifact is a cliff where a low-amplitude biome meets a high-amplitude

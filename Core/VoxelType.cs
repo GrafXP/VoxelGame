@@ -26,6 +26,12 @@ public enum VoxelType : byte
     Snow = 7,
     Trunk = 8,
     Leaves = 9,
+    DryGrass = 10,
+    Mud = 11,
+    Gravel = 12,
+    RedSand = 13,
+    Moss = 14,
+    Podzol = 15,
 }
 
 [System.Flags]
@@ -51,6 +57,12 @@ public static class VoxelTypeExtensions
         VoxelProperties.Opaque | VoxelProperties.Collidable,       // Snow
         VoxelProperties.Opaque | VoxelProperties.Collidable,       // Trunk
         VoxelProperties.Opaque | VoxelProperties.Collidable,       // Leaves
+        VoxelProperties.Opaque | VoxelProperties.Collidable,       // DryGrass
+        VoxelProperties.Opaque | VoxelProperties.Collidable,       // Mud
+        VoxelProperties.Opaque | VoxelProperties.Collidable,       // Gravel
+        VoxelProperties.Opaque | VoxelProperties.Collidable,       // RedSand
+        VoxelProperties.Opaque | VoxelProperties.Collidable,       // Moss
+        VoxelProperties.Opaque | VoxelProperties.Collidable,       // Podzol
     ];
 
     public static bool IsOpaque(this VoxelType type) =>

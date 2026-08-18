@@ -56,6 +56,9 @@ public static class FoliageMesher
                 SmallPlantKind.Reed => 5.5f,
                 SmallPlantKind.Flower => 3.5f,
                 SmallPlantKind.Mushroom => 1.8f,
+                SmallPlantKind.DryGrass => 3.0f,
+                SmallPlantKind.Fern => 3.2f,
+                SmallPlantKind.Succulent => 2.2f,
                 _ => 2.6f,
             };
             Color color = PlantColor(plant);
@@ -84,6 +87,9 @@ public static class FoliageMesher
             SmallPlantKind.Flower => new Color(0.86f, 0.32f, 0.48f),
             SmallPlantKind.Reed => green.Lightened(0.10f),
             SmallPlantKind.Mushroom => new Color(0.76f, 0.31f, 0.22f),
+            SmallPlantKind.DryGrass => new Color(0.66f, 0.56f, 0.20f),
+            SmallPlantKind.Fern => green.Darkened(0.10f),
+            SmallPlantKind.Succulent => new Color(0.30f, 0.56f, 0.36f),
             _ => green.Lightened(0.04f),
         };
     }

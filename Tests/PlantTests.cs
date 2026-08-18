@@ -14,8 +14,9 @@ public class PlantTests(ITestOutputHelper output)
         BiomeSample forest = BiomeSample.Default with
         {
             Moisture = 0.85f,
-            PlainsWeight = 0f,
-            ForestWeight = 1f,
+            Weights = BiomeWeights.Pure(BiomeKind.Forest),
+            TreeDensity = 0.82f,
+            PlantDensity = 0.28f,
         };
         PlantSite FlatForest(int x, int z) => new(240, forest);
         var placerA = new PlantGenerator(7411);
@@ -78,6 +79,8 @@ public class PlantTests(ITestOutputHelper output)
             shared!.Value,
             shared.Value with { Kind = TreeKind.Broadleaf },
             shared.Value with { Kind = TreeKind.Conifer },
+            shared.Value with { Kind = TreeKind.Acacia },
+            shared.Value with { Kind = TreeKind.Jungle },
         };
         foreach (TreePlacement tree in samples)
         {
@@ -90,7 +93,14 @@ public class PlantTests(ITestOutputHelper output)
                     Coords.FloorDiv(voxel.Z, lattice)))
                 .Distinct()
                 .Count();
-            int expectedBlocks = tree.Kind == TreeKind.Broadleaf ? 19 : 20;
+            int expectedBlocks = tree.Kind switch
+            {
+                TreeKind.Broadleaf => 19,
+                TreeKind.Conifer => 20,
+                TreeKind.Acacia => 18,
+                TreeKind.Jungle => 19,
+                _ => 0,
+            };
             Assert.Equal(expectedBlocks, coarseBlocks);
             Assert.True(PlantGenerator.QuadBudget(tree) <= VoxelConstants.TreeQuadBudget,
                 $"{tree.Kind} budget {PlantGenerator.QuadBudget(tree)} exceeds "

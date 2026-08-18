@@ -20,8 +20,7 @@ public class BiomeTests(ITestOutputHelper output)
             BiomeSample second = b.Sample(x, z);
             Assert.Equal(first, second);
 
-            float sum = first.PlainsWeight + first.ForestWeight + first.DesertWeight
-                      + first.TundraWeight + first.MountainWeight;
+            float sum = first.Weights.Sum;
             Assert.InRange(sum, 0.9999f, 1.0001f);
             foreach (BiomeKind kind in Enum.GetValues<BiomeKind>())
             {
@@ -63,6 +62,8 @@ public class BiomeTests(ITestOutputHelper output)
         float maxAmplitudeChange = 0f;
         float maxGainChange = 0f;
         float maxSoilChange = 0f;
+        float maxOffsetChange = 0f;
+        float maxWarpChange = 0f;
 
         for (int z = -6000; z <= 6000; z += 97)
         for (int x = -6000; x <= 6000; x += 101)
@@ -75,13 +76,67 @@ public class BiomeTests(ITestOutputHelper output)
                 MathF.Abs(here.TerrainGain - next.TerrainGain));
             maxSoilChange = MathF.Max(maxSoilChange,
                 MathF.Abs(here.SoilDepthVoxels - next.SoilDepthVoxels));
+            maxOffsetChange = MathF.Max(maxOffsetChange,
+                MathF.Abs(here.HeightOffsetVoxels - next.HeightOffsetVoxels));
+            maxWarpChange = MathF.Max(maxWarpChange,
+                MathF.Abs(here.DomainWarpScale - next.DomainWarpScale));
         }
 
         output.WriteLine($"max adjacent biome parameter change: amplitude {maxAmplitudeChange:F6}, "
-                       + $"gain {maxGainChange:F6}, soil {maxSoilChange:F6}");
+                       + $"gain {maxGainChange:F6}, soil {maxSoilChange:F6}, "
+                       + $"offset {maxOffsetChange:F6}, warp {maxWarpChange:F6}");
         Assert.True(maxAmplitudeChange < 0.002f);
         Assert.True(maxGainChange < 0.0005f);
         Assert.True(maxSoilChange < 0.01f);
+        Assert.True(maxOffsetChange < 0.10f);
+        Assert.True(maxWarpChange < 0.001f);
+    }
+
+    [Fact]
+    public void EveryBiomeVariesInternallyAndTheSurfacePaletteIsFullyUsed()
+    {
+        var table = new BiomeTable(VoxelConstants.WorldSeed);
+        var ranges = new Dictionary<BiomeKind, (int Count, float MinVariation, float MaxVariation,
+            float MinTrees, float MaxTrees)>();
+        var surfaceTypes = new HashSet<VoxelType>();
+
+        for (int z = -12000; z <= 12000; z += 97)
+        for (int x = -12000; x <= 12000; x += 101)
+        {
+            BiomeSample sample = table.Sample(x, z);
+            BiomeKind kind = sample.Dominant;
+            if (!ranges.TryGetValue(kind, out var range))
+            {
+                range = (0, float.PositiveInfinity, float.NegativeInfinity,
+                    float.PositiveInfinity, float.NegativeInfinity);
+            }
+            ranges[kind] = (
+                range.Count + 1,
+                MathF.Min(range.MinVariation, sample.Variation),
+                MathF.Max(range.MaxVariation, sample.Variation),
+                MathF.Min(range.MinTrees, sample.TreeDensity),
+                MathF.Max(range.MaxTrees, sample.TreeDensity));
+            surfaceTypes.Add(TerrainGenerator.SurfaceMaterial(sample));
+        }
+
+        foreach (BiomeKind kind in Enum.GetValues<BiomeKind>())
+        {
+            Assert.True(ranges.TryGetValue(kind, out var range), $"no samples for {kind}");
+            Assert.True(range.Count > 20, $"only {range.Count} samples for {kind}");
+            Assert.True(range.MaxVariation - range.MinVariation > 0.20f,
+                $"{kind} has no meaningful internal variation");
+            output.WriteLine($"{kind}: {range.Count} samples, variation "
+                           + $"{range.MinVariation:F2}..{range.MaxVariation:F2}, trees "
+                           + $"{range.MinTrees:F2}..{range.MaxTrees:F2}");
+        }
+
+        VoxelType[] expected =
+        [
+            VoxelType.Grass, VoxelType.Moss, VoxelType.DryGrass, VoxelType.Podzol,
+            VoxelType.Mud, VoxelType.Sand, VoxelType.RedSand, VoxelType.Gravel,
+            VoxelType.Stone, VoxelType.Snow,
+        ];
+        foreach (VoxelType type in expected) Assert.Contains(type, surfaceTypes);
     }
 
     [Fact]

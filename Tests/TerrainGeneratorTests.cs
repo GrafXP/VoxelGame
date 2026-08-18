@@ -535,8 +535,19 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
     [Fact]
     public void ChunksAboveTheTerrainAreUniformAirAndAllocateNothing()
     {
-        HeightCache column = Gen.BuildColumn(0, 0);
-        int firstEmpty = Coords.WorldToChunkAxis(column.MaxSurfaceY) + 1;
+        HeightCache generated = Gen.BuildColumn(0, 0);
+        int[] heights = new int[VoxelConstants.ChunkSizeSquared];
+        var biomes = new BiomeSample[VoxelConstants.ChunkSizeSquared];
+        for (int lz = 0; lz < Size; lz++)
+        for (int lx = 0; lx < Size; lx++)
+        {
+            int index = lz * Size + lx;
+            heights[index] = generated.SurfaceY(lx, lz);
+            biomes[index] = generated.BiomeAt(lx, lz);
+        }
+        var column = new HeightCache(0, 0, 0, heights, biomes, PlantLayout.Empty);
+        int firstEmpty = Coords.WorldToChunkAxis(
+            column.MaxSurfaceY + VoxelConstants.OverhangBandVoxels) + 1;
 
         for (int cy = firstEmpty; cy < VoxelConstants.WorldHeightChunks; cy++)
         {
@@ -606,11 +617,30 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
                 }
 
                 int depth = runTop - y;
-                VoxelType expected = runTop >= heightmap - VoxelConstants.OverhangBandVoxels
-                    ? depth == 0
-                        ? VoxelType.Grass
-                        : depth < VoxelConstants.SoilDepthVoxels ? VoxelType.Dirt : VoxelType.Stone
-                    : VoxelType.Stone;
+                BiomeSample biome = column.BiomeAt(lx, lz);
+                int soilDepth = Math.Clamp(
+                    (int)MathF.Round(biome.SoilDepthVoxels), 1, VoxelConstants.SoilDepthVoxels);
+                VoxelType surface = runTop >= biome.SnowLineVoxels
+                    ? VoxelType.Snow
+                    : TerrainGenerator.SurfaceMaterial(biome);
+                VoxelType expected;
+                if (runTop < heightmap - VoxelConstants.OverhangBandVoxels || depth >= soilDepth)
+                {
+                    expected = VoxelType.Stone;
+                }
+                else if (depth == 0)
+                {
+                    expected = surface;
+                }
+                else
+                {
+                    expected = surface switch
+                    {
+                        VoxelType.Sand or VoxelType.RedSand or VoxelType.Mud => surface,
+                        VoxelType.Gravel or VoxelType.Stone => VoxelType.Stone,
+                        _ => VoxelType.Dirt,
+                    };
+                }
                 Assert.Equal(expected, actual);
             }
 

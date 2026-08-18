@@ -7,6 +7,8 @@ public enum TreeKind : byte
 {
     Broadleaf,
     Conifer,
+    Acacia,
+    Jungle,
 }
 
 public enum SmallPlantKind : byte
@@ -15,6 +17,9 @@ public enum SmallPlantKind : byte
     Flower,
     Reed,
     Mushroom,
+    DryGrass,
+    Fern,
+    Succulent,
 }
 
 public readonly record struct PlantSite(int SurfaceY, BiomeSample Biome);
@@ -130,7 +135,7 @@ public sealed class PlantGenerator
                 || tree.Z + VoxelConstants.MaxPlantRadiusVoxels < minZ
                 || tree.Z - VoxelConstants.MaxPlantRadiusVoxels > maxZ
                 || tree.GroundY + 1 > maxY
-                || tree.GroundY + 32 < minY)
+                || tree.GroundY + 48 < minY)
             {
                 continue;
             }
@@ -211,7 +216,14 @@ public sealed class PlantGenerator
         // AO can split each of a coarse block's six sides into four quads. The
         // trunk's long flat sides/caps need at most twelve more. This is a true
         // worst-case ceiling; ordinary trees merge far below it.
-        int blocks = tree.Kind == TreeKind.Broadleaf ? 19 : 20;
+        int blocks = tree.Kind switch
+        {
+            TreeKind.Broadleaf => 19,
+            TreeKind.Conifer => 20,
+            TreeKind.Acacia => 18,
+            TreeKind.Jungle => 19,
+            _ => 20,
+        };
         return blocks * 24 + 12;
     }
 
@@ -231,23 +243,19 @@ public sealed class PlantGenerator
         int centerZ = Coords.FloorDiv(tree.Z, lattice) * lattice;
         int centerY = Coords.FloorDiv(tree.GroundY + tree.TrunkHeight, lattice) * lattice;
 
-        if (tree.Kind == TreeKind.Broadleaf)
+        IEnumerable<(int X, int Y, int Z)> blocks = tree.Kind switch
         {
-            foreach ((int bx, int by, int bz) in BroadleafBlocks())
-            foreach (var voxel in Block(centerX + bx * lattice, centerY + by * lattice,
-                                        centerZ + bz * lattice, lattice))
-            {
-                yield return voxel;
-            }
-        }
-        else
+            TreeKind.Broadleaf => BroadleafBlocks(),
+            TreeKind.Conifer => ConiferBlocks(),
+            TreeKind.Acacia => AcaciaBlocks(),
+            TreeKind.Jungle => JungleBlocks(),
+            _ => BroadleafBlocks(),
+        };
+        foreach ((int bx, int by, int bz) in blocks)
+        foreach (var voxel in Block(centerX + bx * lattice, centerY + by * lattice,
+                                    centerZ + bz * lattice, lattice))
         {
-            foreach ((int bx, int by, int bz) in ConiferBlocks())
-            foreach (var voxel in Block(centerX + bx * lattice, centerY + by * lattice,
-                                        centerZ + bz * lattice, lattice))
-            {
-                yield return voxel;
-            }
+            yield return voxel;
         }
     }
 
@@ -270,12 +278,7 @@ public sealed class PlantGenerator
         }
 
         BiomeSample biome = site.Biome;
-        float suitability = biome.ForestWeight * 0.82f
-            + biome.PlainsWeight * 0.18f
-            + biome.MountainWeight * 0.22f
-            + biome.TundraWeight * 0.12f;
-        suitability *= 1f - biome.DesertWeight;
-        if (Unit(Hash(cellX, cellZ, 0xC2B2AE35u)) >= suitability) return null;
+        if (Unit(Hash(cellX, cellZ, 0xC2B2AE35u)) >= biome.TreeDensity) return null;
 
         int? resolvedGround = groundAt is null
             ? site.SurfaceY
@@ -286,11 +289,16 @@ public sealed class PlantGenerator
             return null;
         }
 
-        int trunkHeight = 20 + (int)(Unit(Hash(cellX, cellZ, 0x27D4EB2Fu)) * 5f);
+        TreeKind kind = SelectTreeKind(biome, Unit(Hash(cellX, cellZ, 0xB5297A4Du)));
+        float heightRoll = Unit(Hash(cellX, cellZ, 0x27D4EB2Fu));
+        int trunkHeight = kind switch
+        {
+            TreeKind.Conifer => 24 + (int)(heightRoll * 8f),
+            TreeKind.Acacia => 16 + (int)(heightRoll * 5f),
+            TreeKind.Jungle => 28 + (int)(heightRoll * 9f),
+            _ => 20 + (int)(heightRoll * 5f),
+        };
         if (ground + trunkHeight + 8 >= VoxelConstants.WorldHeightVoxels) return null;
-        TreeKind kind = biome.TundraWeight + biome.MountainWeight * 0.5f > biome.ForestWeight
-            ? TreeKind.Conifer
-            : TreeKind.Broadleaf;
 
         return new TreePlacement(
             cellX, cellZ, x, z, ground, trunkHeight, kind, biome.TintIndex);
@@ -332,11 +340,7 @@ public sealed class PlantGenerator
             return null;
         }
 
-        float cover = (biome.PlainsWeight * 0.34f
-                     + biome.ForestWeight * 0.26f
-                     + biome.TundraWeight * 0.10f)
-                    * (1f - biome.DesertWeight);
-        if (roll >= cover) return null;
+        if (roll >= biome.PlantDensity) return null;
 
         int? plantGround = groundAt is null
             ? site.SurfaceY
@@ -347,10 +351,56 @@ public sealed class PlantGenerator
             return null;
         }
 
-        SmallPlantKind kind = Unit(Hash(cellX, cellZ, 0xB55A4F09u)) < 0.12f
-            ? SmallPlantKind.Flower
-            : SmallPlantKind.Grass;
+        float species = Unit(Hash(cellX, cellZ, 0xB55A4F09u));
+        float dry = biome.SavannaWeight + biome.SteppeWeight;
+        float lush = biome.JungleWeight + biome.ForestWeight
+                   + biome.TaigaWeight + biome.WoodlandWeight;
+        SmallPlantKind kind;
+        if (biome.DesertWeight + biome.BadlandsWeight > 0.48f)
+        {
+            kind = SmallPlantKind.Succulent;
+        }
+        else if (dry > lush && dry > 0.34f)
+        {
+            kind = SmallPlantKind.DryGrass;
+        }
+        else if (lush > 0.42f && species < 0.52f)
+        {
+            kind = SmallPlantKind.Fern;
+        }
+        else if (biome.MeadowWeight > 0.30f && species < 0.46f || species < 0.10f)
+        {
+            kind = SmallPlantKind.Flower;
+        }
+        else
+        {
+            kind = SmallPlantKind.Grass;
+        }
         return new SmallPlantPlacement(x, z, groundY, kind, biome.TintIndex);
+    }
+
+    private static TreeKind SelectTreeKind(BiomeSample biome, float roll)
+    {
+        float acacia = biome.SavannaWeight * 1.15f + biome.SteppeWeight * 0.15f;
+        float jungle = biome.JungleWeight * 1.25f;
+        float conifer = biome.TaigaWeight * 1.15f
+                      + biome.TundraWeight * 0.65f
+                      + biome.AlpineWeight * 0.45f
+                      + biome.MountainWeight * 0.30f;
+        float broadleaf = biome.ForestWeight
+                        + biome.WoodlandWeight * 0.90f
+                        + biome.SwampWeight * 0.80f
+                        + biome.PlainsWeight * 0.25f
+                        + biome.MeadowWeight * 0.15f;
+        float total = acacia + jungle + conifer + broadleaf;
+        if (total <= 0.0001f) return TreeKind.Broadleaf;
+
+        float choice = roll * total;
+        if (choice < acacia) return TreeKind.Acacia;
+        choice -= acacia;
+        if (choice < jungle) return TreeKind.Jungle;
+        choice -= jungle;
+        return choice < conifer ? TreeKind.Conifer : TreeKind.Broadleaf;
     }
 
     private static IEnumerable<(int X, int Y, int Z, VoxelType Type)> Block(
@@ -387,6 +437,28 @@ public sealed class PlantGenerator
             for (int z = -radius; z <= radius; z++)
             for (int x = -radius; x <= radius; x++) yield return (x, layer, z);
         }
+    }
+
+    private static IEnumerable<(int X, int Y, int Z)> AcaciaBlocks()
+    {
+        for (int z = -2; z <= 2; z++)
+        for (int x = -2; x <= 2; x++)
+        {
+            if (Math.Abs(x) + Math.Abs(z) <= 2) yield return (x, 0, z);
+        }
+        for (int z = -1; z <= 1; z++)
+        for (int x = -1; x <= 1; x++)
+        {
+            if (Math.Abs(x) + Math.Abs(z) <= 1) yield return (x, 1, z);
+        }
+    }
+
+    private static IEnumerable<(int X, int Y, int Z)> JungleBlocks()
+    {
+        for (int layer = -1; layer <= 0; layer++)
+        for (int z = -1; z <= 1; z++)
+        for (int x = -1; x <= 1; x++) yield return (x, layer, z);
+        yield return (0, 1, 0);
     }
 
     private uint Hash(int x, int z, uint salt)

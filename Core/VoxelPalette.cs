@@ -32,6 +32,12 @@ public static class VoxelPalette
         new Color(0.82f, 0.87f, 0.91f), // Snow
         new Color(0.34f, 0.22f, 0.12f), // Trunk
         new Color(0.24f, 0.48f, 0.19f), // Leaves
+        new Color(0.48f, 0.48f, 0.18f), // DryGrass
+        new Color(0.30f, 0.25f, 0.16f), // Mud
+        new Color(0.43f, 0.42f, 0.39f), // Gravel
+        new Color(0.63f, 0.30f, 0.18f), // RedSand
+        new Color(0.20f, 0.43f, 0.18f), // Moss
+        new Color(0.32f, 0.23f, 0.14f), // Podzol
     ];
 
     public static Color Of(VoxelType type) => Table[(int)type];
@@ -47,9 +53,11 @@ public static class VoxelPalette
         BiomeTint tint = BiomeTable.Tint(tintIndex);
         float strength = type switch
         {
-            VoxelType.Grass or VoxelType.Leaves => 1f,
+            VoxelType.Grass or VoxelType.Leaves or VoxelType.Moss => 1f,
+            VoxelType.DryGrass => 0.72f,
             VoxelType.Snow => 0.25f,
-            VoxelType.Sand => 0.45f,
+            VoxelType.Sand or VoxelType.RedSand => 0.45f,
+            VoxelType.Mud or VoxelType.Podzol => 0.30f,
             _ => 0.20f,
         };
         float r = Mathf.Lerp(1f, tint.R, strength);

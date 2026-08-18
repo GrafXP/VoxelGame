@@ -216,7 +216,7 @@ Gen/
   HeightCache.cs       per-column heightmap + min/max + ChunkFill  (engine-free)
   CaveCarver.cs        trilinear 3D lattices + sound tunnel interval bound  (engine-free)
   TerrainFeatures.cs   compact plateaus/basins/ridges/terraces  (engine-free)
-  BiomeTable.cs        1 km climate fields -> five blended biome weights  (engine-free)
+  BiomeTable.cs        climate/relief fields -> fourteen blended biomes  (engine-free)
   PlantGenerator.cs    padded hashed placement + coarse solid trees  (engine-free)
   TerrainGenerator.cs  GetHeight(wx,wz,lod), BuildColumn, Generate  (engine-free)
 World/
@@ -306,7 +306,8 @@ avoids the `.tscn` transform trap below.
   measured mean slope of 0.341 voxels per voxel. Scaling wavelength with amplitude
   is load-bearing: raising amplitude alone produced 0.327% blocked approaches;
   the shipped shape leaves only 0.006%. Its worst one-column step is 3 voxels
-  against a `SoilDepthVoxels` margin of 6. That margin, not universal walkability,
+  against the current `SoilDepthVoxels` margin of 8 (raised from 6 when blended
+  wet-biome soils landed). That margin, not universal walkability,
   is the invariant: skipping uniform-stone chunks is sound only while the worst
   step stays below it, and `TerrainGeneratorTests` asserts that.
 - **Phase 4 — Streaming and threading: done.** 99 unit tests green. 10 worker
@@ -487,7 +488,7 @@ avoids the `.tscn` transform trap below.
   center's broad-terrain anchor instead of inheriting a rounded hill, while ridge
   crests follow the underlying range. Their supports cannot overlap, placement is
   seam-continuous, and the existing cave/overhang fields cut the resulting larger
-  landforms. The six-voxel classification slope margin and the measured
+  landforms. The eight-voxel classification slope margin and the measured
   walkability distribution both remain guarded by tests. Cloud geometry now
   ignores environment fog, keeping the 42–61 m ground mist below the 144 m deck.
   The pre-followup 60 s flight baseline was p50/p95 6.9 ms, p99 7.1 ms, max
@@ -520,24 +521,35 @@ avoids the `.tscn` transform trap below.
   rising seabed; the same fully checked land step probe now applies while swimming
   near the bottom. Per the one-run workflow, that follow-up was build/unit verified
   rather than hidden behind repeated walkthroughs.
-- **Phase 5.4 — Biomes and plants: done.** 194 tests green. Two deterministic
-  1,024 m climate fields produce normalized weights for Plains, Forest, Desert,
-  Tundra and Mountains. Terrain still evaluates one height function: amplitude,
-  octave gain, soil depth and snow line are continuously blended parameters.
-  The measured worst change across one 0.25 m column is 0.000222 amplitude,
-  0.000060 gain and 0.002153 soil voxels, so there is no biome-border cliff.
+- **Phase 5.4 — Biomes and plants: done.** 195 tests green. Temperature and
+  moisture at 1,024 m plus broad relief at 1,280 m produce normalized weights for
+  fourteen regions: Plains, Meadow, Forest, Woodland, Desert, Steppe, Savanna,
+  Jungle, Taiga, Swamp, Tundra, Mountains, Badlands and Alpine. Terrain still
+  evaluates one height function: amplitude, octave gain, soil depth, snow line,
+  height offset and domain warp are continuously blended parameters. A separate
+  180 m field varies terrain, soil, rock exposure and vegetation density inside
+  each biome instead of making every forest or desert a copy. The measured worst
+  change across one 0.25 m column is 0.000603 amplitude, 0.000129 gain, 0.005679
+  soil voxels, 0.046548 height voxels and 0.000711 warp, so there is still no
+  biome-border cliff.
   Appearance uses exactly 16 temperature/moisture tint bands in the greedy merge
   key; only 28 of 32,000 adjacent probe columns crossed a tint boundary. Snow is
-  a real opaque/collidable voxel type.
+  a real opaque/collidable voxel type. A 48 m selector turns the blended weights
+  into connected cover patches: grass, moss, dry grass, podzol, mud, sand, red
+  sand, gravel, exposed stone and snow all occur in the measured seed. That makes
+  ecotones visibly mixed instead of one sharp material swap.
   Trees use one hash-jittered candidate per 6 m cell and every column scans the
   12-voxel canopy padding. A regression reproduces a border-crossing tree from
   both sides and proves a chunk generated alone is byte-identical after its 3x3
-  neighborhood was generated. Trunks are 0.5 m thick; broadleaf and conifer
-  canopies are solid volumes on a 4-voxel/1 m lattice. Their conservative tested
-  ceilings are 468 and 492 quads against the 500-quad limit. Trunks and leaves use
+  neighborhood was generated. Trunks are 0.5 m thick; broadleaf, conifer, acacia
+  and tall jungle canopies are solid volumes on a 4-voxel/1 m lattice. Their
+  conservative tested ceilings are 468, 492, 444 and 468 quads against the
+  500-quad limit. Trunks and leaves use
   the ordinary opaque collision mesh, so trunks block and canopy tops are floors.
-  Grass, flowers, shoreline reeds and cave-floor mushrooms are deterministic
-  alpha-scissor cross-quads in a third, non-colliding mesh pass.
+  Grass, flowers, shoreline reeds, cave-floor mushrooms, dry grass, ferns and
+  succulents are deterministic alpha-scissor cross-quads in a third,
+  non-colliding mesh pass. Tree and ground-cover density are blended biome
+  parameters and inherit the same internal-variation field.
   Placement is grounded against the final interpolated overhang/cave surface,
   not the primary heightmap: the first version left most vegetation floating by
   the several voxels separating those two surfaces. Accepted candidates now use

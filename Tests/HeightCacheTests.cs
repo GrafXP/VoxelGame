@@ -69,11 +69,14 @@ public class HeightCacheTests
     {
         int[] heights = new int[VoxelConstants.ChunkSizeSquared];
         var biomes = new BiomeSample[VoxelConstants.ChunkSizeSquared];
-        biomes[3 * Size + 7] = BiomeSample.Default with { DesertWeight = 0.75f };
+        biomes[3 * Size + 7] = BiomeSample.Default with
+        {
+            Weights = BiomeWeights.Pure(BiomeKind.Desert),
+        };
 
         var cache = new HeightCache(0, 0, 0, heights, biomes);
 
-        Assert.Equal(0.75f, cache.BiomeAt(7, 3).DesertWeight);
+        Assert.Equal(1f, cache.BiomeAt(7, 3).DesertWeight);
     }
 
     [Fact]

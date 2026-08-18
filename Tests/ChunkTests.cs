@@ -136,7 +136,12 @@ public class ChunkTests
         Assert.False(VoxelType.Water.IsCollidable());
         Assert.True(VoxelType.Water.IsFluid());
 
-        foreach (VoxelType natural in new[] { VoxelType.Snow, VoxelType.Trunk, VoxelType.Leaves })
+        foreach (VoxelType natural in new[]
+                 {
+                     VoxelType.Snow, VoxelType.Trunk, VoxelType.Leaves,
+                     VoxelType.DryGrass, VoxelType.Mud, VoxelType.Gravel,
+                     VoxelType.RedSand, VoxelType.Moss, VoxelType.Podzol,
+                 })
         {
             Assert.True(natural.IsOpaque());
             Assert.True(natural.IsCollidable());

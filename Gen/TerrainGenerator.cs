@@ -396,9 +396,79 @@ public sealed class TerrainGenerator
             (int)MathF.Round(biome.SoilDepthVoxels), 1, VoxelConstants.SoilDepthVoxels);
 
         if (depth >= soilDepth) return VoxelType.Stone;
-        if (surfaceY <= seaLevel + beach || biome.DesertWeight >= 0.52f) return VoxelType.Sand;
+
+        bool beachSurface = surfaceY <= seaLevel + beach && biome.SwampWeight < 0.34f;
+        if (beachSurface) return VoxelType.Sand;
         if (depth == 0 && runTop >= biome.SnowLineVoxels / (1 << lod)) return VoxelType.Snow;
-        return depth == 0 ? VoxelType.Grass : VoxelType.Dirt;
+
+        VoxelType surface = SurfaceMaterial(biome);
+        if (depth == 0) return surface;
+        return surface switch
+        {
+            VoxelType.Sand or VoxelType.RedSand or VoxelType.Mud => surface,
+            VoxelType.Gravel or VoxelType.Stone => VoxelType.Stone,
+            _ => VoxelType.Dirt,
+        };
+    }
+
+    /// <summary>
+    /// Blended categorical surface cover. Each biome contributes a distribution
+    /// rather than one hard material; the 48 m selector turns those weights into
+    /// broad connected patches and naturally interleaves materials in ecotones.
+    /// </summary>
+    public static VoxelType SurfaceMaterial(BiomeSample biome)
+    {
+        float grass = biome.PlainsWeight
+                    + biome.ForestWeight * 0.72f
+                    + biome.TundraWeight * 0.50f
+                    + biome.MountainWeight * 0.25f
+                    + biome.SavannaWeight * 0.22f
+                    + biome.JungleWeight * 0.38f
+                    + biome.TaigaWeight * 0.32f
+                    + biome.MeadowWeight
+                    + biome.SteppeWeight * 0.18f
+                    + biome.WoodlandWeight * 0.72f;
+        float moss = biome.ForestWeight * 0.28f
+                   + biome.JungleWeight * 0.62f
+                   + biome.SwampWeight * 0.28f
+                   + biome.WoodlandWeight * 0.18f;
+        float dryGrass = biome.SavannaWeight * 0.78f + biome.SteppeWeight * 0.72f;
+        float podzol = biome.TaigaWeight * 0.58f + biome.WoodlandWeight * 0.10f;
+        float mud = biome.SwampWeight * 0.72f;
+        float sand = biome.DesertWeight * 0.82f;
+        float redSand = biome.BadlandsWeight * 0.68f;
+        float gravel = biome.DesertWeight * 0.18f
+                     + biome.TundraWeight * 0.35f
+                     + biome.MountainWeight * 0.35f
+                     + biome.TaigaWeight * 0.10f
+                     + biome.BadlandsWeight * 0.22f
+                     + biome.AlpineWeight * 0.20f
+                     + biome.SteppeWeight * 0.10f;
+        float stone = biome.MountainWeight * 0.40f
+                    + biome.BadlandsWeight * 0.10f
+                    + biome.AlpineWeight * 0.38f;
+        float snow = biome.TundraWeight * 0.15f + biome.AlpineWeight * 0.42f;
+
+        float selector = biome.SurfacePatch;
+        float cumulative = grass;
+        if (selector < cumulative) return VoxelType.Grass;
+        cumulative += moss;
+        if (selector < cumulative) return VoxelType.Moss;
+        cumulative += dryGrass;
+        if (selector < cumulative) return VoxelType.DryGrass;
+        cumulative += podzol;
+        if (selector < cumulative) return VoxelType.Podzol;
+        cumulative += mud;
+        if (selector < cumulative) return VoxelType.Mud;
+        cumulative += sand;
+        if (selector < cumulative) return VoxelType.Sand;
+        cumulative += redSand;
+        if (selector < cumulative) return VoxelType.RedSand;
+        cumulative += gravel;
+        if (selector < cumulative) return VoxelType.Gravel;
+        cumulative += stone;
+        if (selector < cumulative) return VoxelType.Stone;
+        return snow > 0f ? VoxelType.Snow : VoxelType.Grass;
     }
 
     /// <summary>
@@ -464,9 +534,11 @@ public sealed class TerrainGenerator
         float wv = mz / VoxelConstants.DomainWarpWavelengthMeters;
 
         dx = _warpX.Fbm2D(wu, wv, warpOctaves,
-            VoxelConstants.TerrainLacunarity, VoxelConstants.TerrainGain) * VoxelConstants.DomainWarpMeters;
+            VoxelConstants.TerrainLacunarity, VoxelConstants.TerrainGain)
+            * VoxelConstants.DomainWarpMeters * biome.DomainWarpScale;
         dz = _warpZ.Fbm2D(wu, wv, warpOctaves,
-            VoxelConstants.TerrainLacunarity, VoxelConstants.TerrainGain) * VoxelConstants.DomainWarpMeters;
+            VoxelConstants.TerrainLacunarity, VoxelConstants.TerrainGain)
+            * VoxelConstants.DomainWarpMeters * biome.DomainWarpScale;
 
         float h = _height.Fbm2D(
             (mx + dx) / VoxelConstants.TerrainWavelengthMeters,
@@ -475,7 +547,7 @@ public sealed class TerrainGenerator
             VoxelConstants.TerrainLacunarity,
             biome.TerrainGain);
 
-        return VoxelConstants.TerrainBaseVoxels
+        return VoxelConstants.TerrainBaseVoxels + biome.HeightOffsetVoxels
             + h * VoxelConstants.TerrainAmplitudeVoxels * biome.AmplitudeScale;
     }
 }

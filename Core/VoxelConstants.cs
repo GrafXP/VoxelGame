@@ -169,13 +169,14 @@ public static class VoxelConstants
     /// Also the safety margin in <see cref="HeightCache.Classify"/>: a chunk is
     /// only uniform stone once it is this far below every surface in its column.
     ///
-    /// 6 rather than the 4 phase 3 shipped, because the margin has to stay clear of
+    /// 8 rather than the 4 phase 3 shipped, because the margin has to stay clear of
     /// the steepest single-voxel step the surface makes and the taller terrain
     /// pushed that from 2 voxels to 3 (<c>TerrainGeneratorTests</c> asserts it).
+    /// The extra two voxels let wet forests and swamps carry deeper blended soil.
     /// At 4 the margin would be one voxel from being wrong, and being wrong here
     /// means a uniform stone chunk with an exposed face — a hole in the ground.
     /// </summary>
-    public const int SoilDepthVoxels = 6;
+    public const int SoilDepthVoxels = 8;
 
     /// <summary>Surfaces no higher than this above the water line are sand, not grass.</summary>
     public const int BeachHeightVoxels = 4;
@@ -274,6 +275,15 @@ public static class VoxelConstants
 
     /// <summary>A biome is a place travelled through, not a patch visible end-to-end.</summary>
     public const float BiomeWavelengthMeters = 1024f;
+
+    /// <summary>Broad field separating smooth lowlands from rugged climate peers.</summary>
+    public const float BiomeReliefWavelengthMeters = 1280f;
+
+    /// <summary>Sub-biome terrain and vegetation variation visible within one biome.</summary>
+    public const float BiomeVariationWavelengthMeters = 180f;
+
+    /// <summary>Connected surface-material patches inside biomes and ecotones.</summary>
+    public const float BiomePatchWavelengthMeters = 48f;
 
     /// <summary>Four temperature by four moisture tint bands preserve greedy merges.</summary>
     public const int BiomeTintSteps = 16;
