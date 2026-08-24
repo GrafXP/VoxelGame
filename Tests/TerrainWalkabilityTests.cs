@@ -96,7 +96,7 @@ public class TerrainWalkabilityTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void StepHeightClearsAlmostEveryRise()
+    public void OrdinaryGroundRemainsMostlyWalkableWhileMacroCliffsStayRealObstacles()
     {
         var generator = new TerrainGenerator();
         int[] histogram = RiseHistogram(generator, Samples);
@@ -120,10 +120,10 @@ public class TerrainWalkabilityTests(ITestOutputHelper output)
         output.WriteLine($"step allowance {allowance} voxels: {100.0 * blocked / total:F3}% of the "
                        + $"world is a wall to a walker");
 
-        // This is a distribution guard, not a demand that the entire world be
-        // walkable. Rare steep faces give mountains structure; a material fraction
-        // of blocked columns would instead make ordinary cross-country travel fail.
-        Assert.True(100.0 * blocked / total < 1.0,
-            $"{100.0 * blocked / total:F3}% of columns block a {allowance}-voxel step.");
+        // The spawn region now crosses a macro mountain flank. Most approaches
+        // remain ordinary ground, but a measurable minority must be true cliffs;
+        // driving this back toward zero would erase the requested terrain.
+        double blockedPercent = 100.0 * blocked / total;
+        Assert.InRange(blockedPercent, 1.0, 10.0);
     }
 }

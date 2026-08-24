@@ -581,5 +581,18 @@ avoids the `.tscn` transform trap below.
   register's 600–1,100 signal, but measured frame time does not scale yet; keep it
   visible in the HUD and use the documented vertical-stack merge if LOD does not
   relieve it.
+- **Terrain-scale follow-up: done.** 211 tests green. The vertical world is now
+  256 m, with kilometre-scale mountain chains lifting 120–170 m and terraced
+  canyon systems carrying 90–130 m of relief. Narrow cross-range fractures cut
+  crest-to-crevasse relief above 190 m in the measured seed. The nearest sampled
+  peak reaches 195.6 m above a cloud deck whose top is 168 m. Macro mountain
+  envelopes blend from the ordinary 3 m overhang density band to broad 24 m
+  folds, producing cliff shelves and true undercuts without making lowlands pay
+  that generation cost. A padded height ring keeps uniform stone chunks beside
+  abrupt drops eligible for meshing, so ultra-steep heightfield steps render as
+  cliff walls instead of holes. The default spawn moved to the walkable southern
+  shoulder at (0, 32) m with the new mountain rising ahead. One requested 10 s
+  walkthrough climbed 57 m, held a 6.9 ms steady-state p99 with zero stalls, and
+  intentionally encountered 17.1% blocked ticks on the mountain approach.
 - Next: **phase 6** — world modification (DDA voxel raycast, brushes, dirty
   propagation to the neighbors whose padded snapshots just went stale).

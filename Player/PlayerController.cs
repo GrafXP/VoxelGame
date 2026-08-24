@@ -233,7 +233,7 @@ public partial class PlayerController : CharacterBody3D
         _submerged = false;
 
         Velocity = Vector3.Zero;
-        float clearOverhang = VoxelConstants.OverhangBandVoxels * VoxelConstants.VoxelSize;
+        float clearOverhang = _world.SurfaceVariationMeters(x, z);
         GlobalPosition = new Vector3(x, _world.SurfaceHeightMeters(x, z) + clearOverhang + 2f, z);
         _climbing = false;
         ClearViewLag();

@@ -172,7 +172,8 @@ public partial class Main : Node3D
 
         (float x, float z) = StartPosition();
         float ground = _world.SurfaceHeightMeters(x, z);
-        _fly.GlobalPosition = new Vector3(x, ground + 12f, z);
+        float variation = _world.SurfaceVariationMeters(x, z);
+        _fly.GlobalPosition = new Vector3(x, ground + variation + 12f, z);
 
         GD.Print($"  Camera  : ({x:F1}, {z:F1}) ground at {ground:F1} m, "
                + $"free-fly camera at {_fly.GlobalPosition.Y:F1} m");
@@ -180,8 +181,12 @@ public partial class Main : Node3D
 
     private static (float X, float Z) StartPosition()
     {
-        float x = CommandLine.TryGetFloat(CommandLine.PositionXFlag, out float requestedX) ? requestedX : 0f;
-        float z = CommandLine.TryGetFloat(CommandLine.PositionZFlag, out float requestedZ) ? requestedZ : 0f;
+        float x = CommandLine.TryGetFloat(CommandLine.PositionXFlag, out float requestedX)
+            ? requestedX
+            : VoxelConstants.DefaultSpawnXMeters;
+        float z = CommandLine.TryGetFloat(CommandLine.PositionZFlag, out float requestedZ)
+            ? requestedZ
+            : VoxelConstants.DefaultSpawnZMeters;
         return (x, z);
     }
 

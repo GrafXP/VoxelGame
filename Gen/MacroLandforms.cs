@@ -32,7 +32,7 @@ public readonly record struct MacroLandformSample(
     float AmplitudeVoxels);
 
 /// <summary>
-/// Kilometer-spaced mountain chains and winding terraced canyon corridors.
+/// Kilometer-scale mountain chains and winding terraced canyon corridors.
 /// Supports remain compact and non-overlapping, so a point evaluates only nine
 /// hash descriptors and at most one profile. This is deliberately a macro layer,
 /// separate from the 20–32 m local features in <see cref="TerrainFeatures"/>.
@@ -66,17 +66,17 @@ public sealed class MacroLandforms
         float selector = Unit(Hash(_seed, cellX, cellZ, 0x8DA6B343u));
         MacroLandformKind kind = selector switch
         {
-            < 0.42f => MacroLandformKind.None,
-            < 0.72f => MacroLandformKind.MountainRange,
-            _ => MacroLandformKind.GrandCanyon,
+            < 0.25f => MacroLandformKind.None,
+            < 0.53f => MacroLandformKind.GrandCanyon,
+            _ => MacroLandformKind.MountainRange,
         };
         if (kind == MacroLandformKind.None) return MacroLandform.None;
 
         float spacing = VoxelConstants.MacroLandformCellMeters;
         float jitter = VoxelConstants.MacroLandformJitterMeters;
-        float centerX = (cellX + 0.5f) * spacing
+        float centerX = cellX * spacing
             + Signed(Hash(_seed, cellX, cellZ, 0xD8163841u)) * jitter;
-        float centerZ = (cellZ + 0.5f) * spacing
+        float centerZ = cellZ * spacing
             + Signed(Hash(_seed, cellX, cellZ, 0xCB1AB31Fu)) * jitter;
         float longRadius = Lerp(
             VoxelConstants.MacroLandformLongRadiusMinMeters,
@@ -112,7 +112,7 @@ public sealed class MacroLandforms
             Unit(Hash(_seed, cellX, cellZ, 0xA24BAED5u)) * MathF.Tau);
     }
 
-    /// <summary>Applies a sampled range/canyon while preserving world headroom and a dry canyon floor.</summary>
+    /// <summary>Applies a sampled range/canyon while preserving world headroom.</summary>
     public static float ApplyHeight(
         MacroLandformSample sample,
         float baseHeightVoxels,
@@ -127,10 +127,21 @@ public sealed class MacroLandforms
                 + biome.BadlandsWeight * 0.35f,
                 0f,
                 1f);
-            float ceiling = VoxelConstants.WorldHeightVoxels - 20f;
+            float ceiling = VoxelConstants.WorldHeightVoxels
+                - VoxelConstants.MountainOverhangBandVoxels - 8f;
             float headroom = MathF.Max(0f, ceiling - baseHeightVoxels);
-            float lift = MathF.Min(sample.AmplitudeVoxels * affinity, headroom * 0.86f);
-            return baseHeightVoxels + lift * sample.Shape;
+            float lift = MathF.Min(sample.AmplitudeVoxels * affinity, headroom * 0.96f);
+            float ridge = baseHeightVoxels + lift * sample.Shape;
+
+            // Channel carries several narrow cross-range fracture corridors.
+            // At full strength they cut from the crest to below the surrounding
+            // terrain, producing a real chasm rather than a dark groove painted
+            // into the ridge silhouette.
+            float crevasseFloor = MathF.Max(
+                VoxelConstants.CaveFloorVoxels + 8f,
+                baseHeightVoxels - sample.AmplitudeVoxels * 0.42f);
+            float crevasseDepth = sample.AmplitudeVoxels * 1.22f;
+            return MathF.Max(crevasseFloor, ridge - crevasseDepth * sample.Channel);
         }
 
         if (sample.Kind == MacroLandformKind.GrandCanyon)
@@ -138,20 +149,21 @@ public sealed class MacroLandforms
             float arid = biome.DesertWeight + biome.BadlandsWeight
                        + biome.SteppeWeight * 0.55f + biome.SavannaWeight * 0.35f;
             float affinity = 0.68f + 0.34f * Math.Clamp(arid, 0f, 1f);
-            float ceiling = VoxelConstants.WorldHeightVoxels - 24f;
+            float ceiling = VoxelConstants.WorldHeightVoxels
+                - VoxelConstants.MountainOverhangBandVoxels - 16f;
             float headroom = MathF.Max(0f, ceiling - baseHeightVoxels);
             float uplift = MathF.Min(
-                sample.AmplitudeVoxels * affinity * 0.48f,
-                headroom * 0.75f);
+                sample.AmplitudeVoxels * affinity * 0.82f,
+                headroom * 0.88f);
             float plateau = baseHeightVoxels + uplift * sample.Envelope;
             float dryFloor = VoxelConstants.SeaLevelVoxels + 8f;
             float available = MathF.Max(0f, plateau - dryFloor);
-            float depth = MathF.Min(sample.AmplitudeVoxels * affinity, available);
+            float depth = MathF.Min(sample.AmplitudeVoxels * affinity * 1.08f, available);
             float carved = plateau - depth * sample.Shape;
 
             // Only the narrow winding center reaches below sea level. Water then
             // uses the ordinary voxel-water rule and becomes a river naturally.
-            float riverBed = VoxelConstants.SeaLevelVoxels - 3f;
+            float riverBed = VoxelConstants.SeaLevelVoxels - 48f;
             return Lerp(carved, MathF.Min(carved, riverBed), sample.Channel);
         }
 
@@ -190,15 +202,31 @@ public sealed class MacroLandforms
 
         if (feature.Kind == MacroLandformKind.MountainRange)
         {
-            float cross = MathF.Pow(1f - SmoothStep(0.02f, 1f, q), 1.35f);
+            float broad = MathF.Pow(1f - SmoothStep(0.02f, 1f, q), 1.35f);
+            float sharp = MathF.Pow(1f - SmoothStep(0.02f, 1f, q), 3.2f);
+            float cross = broad * 0.22f + sharp * 0.78f;
             float peakWave = 0.5f + 0.5f
                 * MathF.Sin(u * MathF.Tau * 2.5f + feature.BendPhase);
-            float crest = 0.72f + 0.28f * Square(peakWave);
+            float crest = 0.68f + 0.32f * Square(peakWave);
+
+            // Several narrow fractures run across the chain. Two incommensurate
+            // waves stop them reading as evenly spaced saw cuts, and the smooth
+            // thresholds keep the field deterministic and seam-continuous while
+            // still allowing near-vertical walls at voxel scale.
+            float fractureA = MathF.Abs(MathF.Sin(
+                u * MathF.Tau * 3.15f + feature.BendPhase * 0.73f));
+            float fractureB = MathF.Abs(MathF.Sin(
+                u * MathF.Tau * 5.35f - feature.BendPhase * 1.17f));
+            float fissureA = 1f - SmoothStep(0.015f, 0.105f, fractureA);
+            float fissureB = 1f - SmoothStep(0.010f, 0.070f, fractureB);
+            float central = 1f - SmoothStep(0.18f, 0.82f, q);
+            float crevasse = MathF.Max(fissureA, fissureB * 0.82f)
+                            * central * endFade;
             sample = new MacroLandformSample(
                 feature.Kind,
                 cross * endFade * crest,
-                0f,
-                0f,
+                broad * endFade,
+                crevasse,
                 feature.AmplitudeVoxels);
             return true;
         }

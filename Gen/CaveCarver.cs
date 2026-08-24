@@ -190,14 +190,17 @@ public sealed class CaveCarver
     private readonly Noise _first;
     private readonly Noise _second;
     private readonly Noise _overhang;
+    private readonly Noise _mountainOverhang;
     private readonly int _caveOctaves;
     private readonly int _overhangOctaves;
+    private readonly int _mountainOverhangOctaves;
 
     public CaveCarver(int seed = VoxelConstants.WorldSeed)
     {
         _first = new Noise(seed ^ unchecked((int)0xA511E9B3u));
         _second = new Noise(seed ^ unchecked((int)0x63D83595u));
         _overhang = new Noise(seed ^ unchecked((int)0xC2B2AE35u));
+        _mountainOverhang = new Noise(seed ^ unchecked((int)0x27D4EB2Fu));
 
         _caveOctaves = Noise.OctavesForCell(
             VoxelConstants.CaveOctaves,
@@ -207,6 +210,11 @@ public sealed class CaveCarver
         _overhangOctaves = Noise.OctavesForCell(
             VoxelConstants.OverhangOctaves,
             VoxelConstants.OverhangVerticalWavelengthMeters,
+            VoxelConstants.TerrainLacunarity,
+            VoxelConstants.CaveLatticeVoxels * VoxelConstants.VoxelSize);
+        _mountainOverhangOctaves = Noise.OctavesForCell(
+            VoxelConstants.MountainOverhangOctaves,
+            VoxelConstants.MountainOverhangVerticalWavelengthMeters,
             VoxelConstants.TerrainLacunarity,
             VoxelConstants.CaveLatticeVoxels * VoxelConstants.VoxelSize);
     }
@@ -241,6 +249,22 @@ public sealed class CaveCarver
     }
 
     /// <summary>
+    /// Broad density folds used only inside macro mountain envelopes. Keeping a
+    /// separate field lets ordinary terrain retain its small, inexpensive
+    /// undercuts while mountain faces form shelves tens of metres across.
+    /// </summary>
+    public TrilinearField SampleMountainOverhangs(ChunkKey key)
+    {
+        RequireLod0(key);
+        return Sample(
+            _mountainOverhang,
+            key,
+            _mountainOverhangOctaves,
+            VoxelConstants.MountainOverhangWavelengthMeters,
+            VoxelConstants.MountainOverhangVerticalWavelengthMeters);
+    }
+
+    /// <summary>
     /// Samples the same globally aligned lattice as <see cref="SampleOverhangs"/>
     /// without allocating an entire chunk field. Plant placement needs only a
     /// few accepted X/Z candidates, so eight control points are cheaper there.
@@ -253,6 +277,16 @@ public sealed class CaveCarver
         _overhangOctaves,
         VoxelConstants.OverhangWavelengthMeters,
         VoxelConstants.OverhangVerticalWavelengthMeters);
+
+    /// <summary>Allocation-free global sample of the broad mountain fold field.</summary>
+    public float SampleMountainOverhangAt(int wx, int wy, int wz) => SampleGlobal(
+        _mountainOverhang,
+        wx,
+        wy,
+        wz,
+        _mountainOverhangOctaves,
+        VoxelConstants.MountainOverhangWavelengthMeters,
+        VoxelConstants.MountainOverhangVerticalWavelengthMeters);
 
     /// <summary>Tests the ordinary cave pair at one global voxel.</summary>
     public bool IsTunnelAt(int wx, int wy, int wz, float radius)

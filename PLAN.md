@@ -59,7 +59,7 @@ Put these in `Core/VoxelConstants.cs` on day one and never hardcode them anywher
 ```csharp
 VoxelSize            = 0.25f    // meters
 ChunkSize            = 32       // voxels per axis -> 8 m cube, 32 KB raw
-WorldHeightChunks    = 16       // 512 voxels -> 128 m of vertical world
+WorldHeightChunks    = 32       // 1024 voxels -> 256 m; macro peaks clear the clouds
 ViewDistanceChunks   = 8        // LOD0 radius = 64 m
 GenerationDistanceChunks = 8    // generated/cache radius; may lead view at runtime
 MinViewDistanceChunks = 2
@@ -89,7 +89,7 @@ ShadowMaxDistance      = 64f      // = view distance, not Godot's 100 m default
 WeatherPeriodSeconds   = 480f
 WeatherWetThreshold    = 0.62f    // both set from the field's MEASURED percentiles,
 WeatherWetFull         = 0.78f    // not from its nominal [0,1] range - see 5.1
-CloudAltitudeMeters    = 144f     // raised terrain peaks near 101 m
+CloudAltitudeMeters    = 144f     // ordinary terrain below; macro summits pierce the deck
 CloudVoxelMeters       = 8.0f     // 32x VoxelSize - reaches the deck from the deepest valley
 CloudTileRadius        = 2        // 5x5 tiles of 256 m = 1280 m across
 CloudThresholdClear    = 0.56f    // -> 26% of sky covered (measured)

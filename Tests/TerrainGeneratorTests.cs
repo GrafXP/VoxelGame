@@ -118,16 +118,12 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void TheSurfaceNeverStepsFarEnoughToExposeAUniformStoneChunk()
+    public void MacroTerrainContainsDeliberatelyUnwalkableHeightfieldCliffs()
     {
-        // Skipping uniform stone chunks entirely (PLAN.md section 4) is only sound
-        // while no such chunk can end up with a face on show. For a pure
-        // heightfield that needs the surface to drop by less than the soil margin
-        // in a single voxel step — otherwise a neighbor could be air right where
-        // a stone chunk's boundary is, and the ground would have a hole in it.
-        //
-        // The parameters give roughly 3x headroom. This test is the tripwire for
-        // anyone raising TerrainAmplitudeVoxels or TerrainOctaves later.
+        // Macro crevasses intentionally violate the old walkability constraint.
+        // HeightCache's padded border bound now keeps uniform stone beside a drop
+        // eligible for meshing, so a step larger than the soil profile is visual
+        // terrain rather than a missing cliff wall.
         int worst = 0;
 
         for (int wz = -128; wz < 128; wz++)
@@ -141,8 +137,8 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
             }
         }
 
-        Assert.True(worst < VoxelConstants.SoilDepthVoxels,
-            $"steepest one-voxel step is {worst}, margin is {VoxelConstants.SoilDepthVoxels}");
+        Assert.True(worst > VoxelConstants.SoilDepthVoxels * 4,
+            $"steepest one-voxel step was only {worst} voxels");
     }
 
     [Fact]
@@ -157,12 +153,13 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
         for (int lx = 0; lx < Size; lx += 5)
         {
             int heightmap = column.SurfaceY(lx, lz);
+            int band = column.OverhangBand(lx, lz);
             int actual = TopSolidY(stack, lx, lz);
 
             Assert.InRange(
                 actual,
-                heightmap - VoxelConstants.OverhangBandVoxels,
-                heightmap + VoxelConstants.OverhangBandVoxels);
+                heightmap - band,
+                heightmap + band);
             Assert.False(SolidAt(stack, lx, actual + 1, lz), $"solid voxel above top at ({lx}, {lz})");
             Assert.True(SolidAt(stack, lx, 0, lz), $"bedrock missing at ({lx}, {lz})");
         }
@@ -176,6 +173,10 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
         int sampledColumns = 0;
         (int X, int Z)? nearestMouth = null;
         int nearestMouthDistanceSquared = int.MaxValue;
+        (int X, int Z)? nearestPassableMouth = null;
+        int nearestPassableDistanceSquared = int.MaxValue;
+        int playerVoxels = (int)MathF.Ceiling(
+            VoxelConstants.PlayerHeightMeters / VoxelConstants.VoxelSize);
 
         for (int cz = -5; cz <= 5; cz++)
         for (int cx = -5; cx <= 5; cx++)
@@ -183,12 +184,11 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
             HeightCache column = Gen.BuildColumn(cx, cz);
             int minY = Math.Max(
                 0,
-                column.MinSurfaceY
-                - VoxelConstants.OverhangBandVoxels
+                column.MinSurfaceFloorY(VoxelConstants.OverhangBandVoxels)
                 - VoxelConstants.CaveCeilingVoxels);
             int maxY = Math.Min(
                 VoxelConstants.WorldHeightVoxels - 1,
-                column.MaxSurfaceY + VoxelConstants.OverhangBandVoxels);
+                column.MaxSurfaceCeilingY(VoxelConstants.OverhangBandVoxels));
             int minCy = Coords.WorldToChunkAxis(minY);
             int maxCy = Coords.WorldToChunkAxis(maxY);
             var chunks = new Dictionary<int, Chunk>();
@@ -201,12 +201,14 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
             for (int lx = 0; lx < Size; lx++)
             {
                 int surface = column.SurfaceY(lx, lz);
+                int band = column.OverhangBand(lx, lz);
                 bool foundTop = false;
                 bool foundAirBelowTop = false;
                 bool mouth = false;
+                int mouthY = -1;
 
-                for (int y = surface + VoxelConstants.OverhangBandVoxels;
-                     y >= surface - VoxelConstants.OverhangBandVoxels;
+                for (int y = Math.Min(VoxelConstants.WorldHeightVoxels - 1, surface + band);
+                     y >= Math.Max(0, surface - band);
                      y--)
                 {
                     int cy = Coords.WorldToChunkAxis(y);
@@ -220,16 +222,17 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
                     else if (foundTop) foundAirBelowTop = true;
                 }
 
-                for (int y = surface
-                         - VoxelConstants.OverhangBandVoxels
-                         - VoxelConstants.CaveCeilingVoxels + 1;
-                     y <= surface - VoxelConstants.OverhangBandVoxels;
+                for (int y = Math.Max(
+                         0,
+                         surface - band - VoxelConstants.CaveCeilingVoxels + 1);
+                     y <= surface - band;
                      y++)
                 {
                     int cy = Coords.WorldToChunkAxis(y);
                     if (!chunks[cy].Get(lx, Coords.WorldToLocalAxis(y), lz).IsOpaque())
                     {
                         mouth = true;
+                        mouthY = y;
                         break;
                     }
                 }
@@ -244,6 +247,37 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
                         nearestMouth = (worldX, worldZ);
                         nearestMouthDistanceSquared = distanceSquared;
                     }
+
+                    if (lx >= 1 && lx < Size - 1 && lz >= 1 && lz < Size - 1)
+                    {
+                        bool passable = chunks[Coords.WorldToChunkAxis(mouthY - 1)]
+                            .Get(lx, Coords.WorldToLocalAxis(mouthY - 1), lz).IsOpaque();
+                        for (int dy = 0; dy < playerVoxels && passable; dy++)
+                        for (int dz = -1; dz <= 1 && passable; dz++)
+                        for (int dx = -1; dx <= 1 && passable; dx++)
+                        {
+                            int y = mouthY + dy;
+                            passable = chunks[Coords.WorldToChunkAxis(y)]
+                                .Get(lx + dx, Coords.WorldToLocalAxis(y), lz + dz)
+                                == VoxelType.Air;
+                        }
+
+                        for (int y = mouthY;
+                             y <= surface + band + 1 && passable;
+                             y++)
+                        {
+                            passable = y > maxY
+                                || chunks[Coords.WorldToChunkAxis(y)]
+                                    .Get(lx, Coords.WorldToLocalAxis(y), lz)
+                                    == VoxelType.Air;
+                        }
+
+                        if (passable && distanceSquared < nearestPassableDistanceSquared)
+                        {
+                            nearestPassableMouth = (worldX, worldZ);
+                            nearestPassableDistanceSquared = distanceSquared;
+                        }
+                    }
                 }
 
                 sampledColumns++;
@@ -253,12 +287,14 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
         output.WriteLine($"overhang undercuts: {undercutColumns}/{sampledColumns} columns");
         output.WriteLine($"cave-mouth ceiling breaches: {mouthColumns}/{sampledColumns} columns");
         output.WriteLine($"nearest cave mouth column: {nearestMouth}");
+        output.WriteLine($"nearest grounded player-sized mouth: {nearestPassableMouth}");
         Assert.True(undercutColumns > 0, "the 3D surface term still produced a pure heightfield");
         // Mouths need to be common enough to discover inside one loaded region,
         // but still occupy less than two percent of the surface. The old
         // overhang-intersection gate produced only 135 breach columns here and a
         // flood fill could pass through a connection a player would never find.
         Assert.InRange(mouthColumns, sampledColumns / 200, sampledColumns / 50);
+        Assert.NotNull(nearestPassableMouth);
     }
 
     [Fact]
@@ -282,10 +318,10 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
         // then flood from the protected ceiling breach. Reaching both sides and
         // finding player-sized clearance in the same component proves this is a
         // usable entrance rather than an enclosed or one-voxel pinhole.
-        const int MouthX = 48;
-        const int MouthZ = -100;
-        const int MinChunkX = 0;
-        const int MinChunkZ = -5;
+        const int MouthX = -133;
+        const int MouthZ = 139;
+        const int MinChunkX = -6;
+        const int MinChunkZ = 3;
         const int ChunkSpan = 3;
         int width = ChunkSpan * Size;
         int depth = ChunkSpan * Size;
@@ -294,6 +330,7 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
 
         var chunks = new Dictionary<ChunkKey, Chunk>();
         var heights = new int[width * depth];
+        var bands = new int[width * depth];
         for (int cz = MinChunkZ; cz < MinChunkZ + ChunkSpan; cz++)
         for (int cx = MinChunkX; cx < MinChunkX + ChunkSpan; cx++)
         {
@@ -310,11 +347,14 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
                 int x = Coords.ChunkToWorldAxis(cx) + lx - minX;
                 int z = Coords.ChunkToWorldAxis(cz) + lz - minZ;
                 heights[z * width + x] = column.SurfaceY(lx, lz);
+                bands[z * width + x] = column.OverhangBand(lx, lz);
             }
         }
 
         bool IsAir(int wx, int y, int wz)
         {
+            if (y < 0) return false;
+            if (y >= VoxelConstants.WorldHeightVoxels) return true;
             ChunkKey key = Coords.WorldToChunk(wx, y, wz);
             return chunks[key].Get(
                 Coords.WorldToLocalAxis(wx),
@@ -324,6 +364,8 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
 
         VoxelType Voxel(int wx, int y, int wz)
         {
+            if (y < 0) return VoxelType.Stone;
+            if (y >= VoxelConstants.WorldHeightVoxels) return VoxelType.Air;
             ChunkKey key = Coords.WorldToChunk(wx, y, wz);
             return chunks[key].Get(
                 Coords.WorldToLocalAxis(wx),
@@ -332,11 +374,12 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
         }
 
         int mouthHeight = heights[(MouthZ - minZ) * width + MouthX - minX];
+        int mouthBand = bands[(MouthZ - minZ) * width + MouthX - minX];
         int startY = -1;
         for (int y = mouthHeight
-                 - VoxelConstants.OverhangBandVoxels
+                 - mouthBand
                  - VoxelConstants.CaveCeilingVoxels + 1;
-             y <= mouthHeight - VoxelConstants.OverhangBandVoxels;
+             y <= mouthHeight - mouthBand;
              y++)
         {
             if (IsAir(MouthX, y, MouthZ))
@@ -347,9 +390,10 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
         }
         Assert.True(startY >= 0, "the configured mouth no longer breaches the protected ceiling");
 
-        output.WriteLine("vertical slice through cave mouth at z=-100 (G grass, d dirt, # stone):");
-        for (int y = mouthHeight + VoxelConstants.OverhangBandVoxels;
-             y >= mouthHeight - VoxelConstants.OverhangBandVoxels
+        output.WriteLine($"vertical slice through cave mouth at z={MouthZ} "
+                       + "(G grass, d dirt, # stone):");
+        for (int y = mouthHeight + mouthBand;
+             y >= mouthHeight - mouthBand
                 - VoxelConstants.CaveCeilingVoxels - 24;
              y--)
         {
@@ -394,9 +438,10 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
             int z = index / width % depth;
             int y = index / (width * depth);
             int height = heights[z * width + x];
+            int band = bands[z * width + x];
 
-            if (y > height + VoxelConstants.OverhangBandVoxels) reachedSky = true;
-            if (y <= height - VoxelConstants.OverhangBandVoxels - VoxelConstants.CaveCeilingVoxels)
+            if (y > height + band) reachedSky = true;
+            if (y <= height - band - VoxelConstants.CaveCeilingVoxels)
             {
                 reachedDeepCave = true;
             }
@@ -417,21 +462,20 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
         // pinhole, reach the sky, then find an unrelated clear patch outdoors.
         int playerVoxels = (int)MathF.Ceiling(
             VoxelConstants.PlayerHeightMeters / VoxelConstants.VoxelSize);
-        int lowestHeight = int.MaxValue;
-        int highestHeight = int.MinValue;
-        foreach (int height in heights)
+        int lowestFloor = int.MaxValue;
+        int highestCeiling = int.MinValue;
+        for (int i = 0; i < heights.Length; i++)
         {
-            lowestHeight = Math.Min(lowestHeight, height);
-            highestHeight = Math.Max(highestHeight, height);
+            lowestFloor = Math.Min(lowestFloor, heights[i] - bands[i]);
+            highestCeiling = Math.Max(highestCeiling, heights[i] + bands[i]);
         }
 
         int minFootY = Math.Max(
             1,
-            lowestHeight - VoxelConstants.OverhangBandVoxels
-                - VoxelConstants.CaveCeilingVoxels - Size);
+            lowestFloor - VoxelConstants.CaveCeilingVoxels - Size);
         int maxFootY = Math.Min(
             VoxelConstants.WorldHeightVoxels - playerVoxels,
-            highestHeight + VoxelConstants.OverhangBandVoxels + 1);
+            highestCeiling + 1);
         int footLevels = maxFootY - minFootY + 1;
         var fitVisited = new bool[width * depth * footLevels];
         var fitState = new byte[fitVisited.Length];
@@ -484,9 +528,9 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
             int z = index / width % depth;
             int y = index / (width * depth) + minFootY;
             int height = heights[z * width + x];
+            int band = bands[z * width + x];
 
-            if (y <= height - VoxelConstants.OverhangBandVoxels
-                    - VoxelConstants.CaveCeilingVoxels
+            if (y <= height - band - VoxelConstants.CaveCeilingVoxels
                 && Voxel(minX + x, y - 1, minZ + z).IsOpaque())
             {
                 playerSized = true;
@@ -516,8 +560,7 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
         for (int cx = -2; cx <= 2; cx++)
         {
             HeightCache column = Gen.BuildColumn(cx, cz);
-            int stoneLimit = column.MinSurfaceY
-                - VoxelConstants.OverhangBandVoxels
+            int stoneLimit = column.MinSurfaceFloorY(VoxelConstants.OverhangBandVoxels)
                 - VoxelConstants.SoilDepthVoxels;
             int deepest = Coords.FloorDiv(stoneLimit - (Size - 1), Size);
 
@@ -573,7 +616,7 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
     public void MostOfAColumnIsUniform()
     {
         // The whole point of the height cache. If this ever stops being lopsided,
-        // the 128 m world has quietly become expensive.
+        // the 256 m world has quietly become expensive.
         HeightCache column = Gen.BuildColumn(0, 0);
         int uniform = 0;
 
@@ -627,6 +670,7 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
                 }
 
                 int depth = runTop - y;
+                int band = column.OverhangBand(lx, lz);
                 BiomeSample biome = column.BiomeAt(lx, lz);
                 int soilDepth = Math.Clamp(
                     (int)MathF.Round(biome.SoilDepthVoxels), 1, VoxelConstants.SoilDepthVoxels);
@@ -634,7 +678,7 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
                     ? VoxelType.Snow
                     : TerrainGenerator.SurfaceMaterial(biome);
                 VoxelType expected;
-                if (runTop < heightmap - VoxelConstants.OverhangBandVoxels || depth >= soilDepth)
+                if (runTop < heightmap - band || depth >= soilDepth)
                 {
                     expected = VoxelType.Stone;
                 }
@@ -651,7 +695,9 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
                         _ => VoxelType.Dirt,
                     };
                 }
-                Assert.Equal(expected, actual);
+                Assert.True(expected == actual,
+                    $"({lx}, {y}, {lz}) heightmap {heightmap}, band {band}, "
+                    + $"run top {runTop}, depth {depth}: expected {expected}, got {actual}");
             }
 
             checkedColumns++;
@@ -787,6 +833,78 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
         }
     }
 
+    [Fact]
+    public void MacroMountainsRiseAboveCloudsWithDeepLocalizedDensityBands()
+    {
+        const int macroSeed = VoxelConstants.WorldSeed ^ unchecked((int)0x94D049BBu);
+        var macro = new MacroLandforms(macroSeed);
+        MacroLandform nearest = default;
+        float nearestDistance = float.PositiveInfinity;
+
+        for (int z = -4; z <= 4; z++)
+        for (int x = -4; x <= 4; x++)
+        {
+            MacroLandform feature = macro.FeatureAt(x, z);
+            if (feature.Kind != MacroLandformKind.MountainRange) continue;
+            float distance = feature.CenterX * feature.CenterX + feature.CenterZ * feature.CenterZ;
+            if (distance >= nearestDistance) continue;
+            nearest = feature;
+            nearestDistance = distance;
+        }
+
+        Assert.Equal(MacroLandformKind.MountainRange, nearest.Kind);
+
+        float highest = float.NegativeInfinity;
+        float lowest = float.PositiveInfinity;
+        int peakX = 0;
+        int peakZ = 0;
+        for (int i = -160; i <= 160; i++)
+        {
+            float u = i / 200f;
+            float along = u * nearest.LongRadius;
+            float across = MathF.Sin(u * MathF.PI * 1.65f + nearest.BendPhase)
+                         * nearest.ShortRadius * 0.28f * (1f - u * u);
+            float cos = MathF.Cos(nearest.Angle);
+            float sin = MathF.Sin(nearest.Angle);
+            int wx = (int)MathF.Round(
+                (nearest.CenterX + cos * along - sin * across) / VoxelConstants.VoxelSize);
+            int wz = (int)MathF.Round(
+                (nearest.CenterZ + sin * along + cos * across) / VoxelConstants.VoxelSize);
+            float height = Gen.GetHeight(wx, wz, 0);
+            lowest = MathF.Min(lowest, height);
+            if (height <= highest) continue;
+            highest = height;
+            peakX = wx;
+            peakZ = wz;
+        }
+
+        float peakMeters = highest * VoxelConstants.VoxelSize;
+        float cloudTop = VoxelConstants.CloudAltitudeMeters
+                       + VoxelConstants.CloudThicknessMaxVoxels
+                       * VoxelConstants.CloudVoxelMeters;
+        float reliefMeters = (highest - lowest) * VoxelConstants.VoxelSize;
+        int peakBand = Gen.OverhangBandAt(peakX, peakZ);
+
+        output.WriteLine($"nearest macro peak ({peakX}, {peakZ} voxels): {peakMeters:F1} m, "
+                       + $"chain relief {reliefMeters:F1} m, density band "
+                       + $"{peakBand * VoxelConstants.VoxelSize:F1} m");
+
+        Assert.True(peakMeters > cloudTop,
+            $"actual terrain peak {peakMeters:F1} m did not clear {cloudTop:F1} m clouds");
+        Assert.True(reliefMeters > 100f,
+            $"actual chain relief was only {reliefMeters:F1} m");
+        Assert.True(peakBand >= VoxelConstants.MountainOverhangBandVoxels * 3 / 4,
+            $"mountain density band reached only {peakBand} voxels");
+
+        int outsideX = (int)MathF.Round(
+            (nearest.CenterX - MathF.Sin(nearest.Angle) * nearest.ShortRadius * 1.2f)
+            / VoxelConstants.VoxelSize);
+        int outsideZ = (int)MathF.Round(
+            (nearest.CenterZ + MathF.Cos(nearest.Angle) * nearest.ShortRadius * 1.2f)
+            / VoxelConstants.VoxelSize);
+        Assert.Equal(VoxelConstants.OverhangBandVoxels, Gen.OverhangBandAt(outsideX, outsideZ));
+    }
+
     // ---- [LOD-ready] ----
 
     [Fact]
@@ -854,7 +972,7 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
 
     // ---- Helpers ----
 
-    /// <summary>Every chunk of one column, bottom to top — the full 128 m of world.</summary>
+    /// <summary>Every chunk of one column, bottom to top — the full 256 m of world.</summary>
     private static Chunk[] GenerateStack(HeightCache column, int cx, int cz)
     {
         var stack = new Chunk[VoxelConstants.WorldHeightChunks];

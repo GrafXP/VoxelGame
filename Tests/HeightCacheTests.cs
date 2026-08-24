@@ -193,6 +193,30 @@ public class HeightCacheTests
     }
 
     [Fact]
+    public void UniformStoneBesideADeepDropIsStillMarkedForMeshing()
+    {
+        int[] heights = new int[VoxelConstants.ChunkSizeSquared];
+        int[] bands = new int[VoxelConstants.ChunkSizeSquared];
+        Array.Fill(heights, 800);
+        Array.Fill(bands, VoxelConstants.OverhangBandVoxels);
+
+        // This column is solid through chunk 10, but an immediately adjacent
+        // surface ends at y=212. Its high stone must own the visible cliff faces
+        // above that point even though its voxel payload collapses to uniform.
+        var cache = new HeightCache(
+            0,
+            0,
+            0,
+            heights,
+            overhangBands: bands,
+            minBorderSurfaceCeilingY: 212);
+
+        Assert.Equal(ChunkFill.Stone, cache.Classify(10, 0, cavePossible: false));
+        Assert.True(cache.MayExposeUniformStone(10));
+        Assert.False(cache.MayExposeUniformStone(5));
+    }
+
+    [Fact]
     public void WaterSurfaceStraddlesAChunkAtEveryPlannedLod()
     {
         for (int lod = 0; lod < 4; lod++)

@@ -260,6 +260,16 @@ public partial class ChunkManager : Node3D
         * VoxelConstants.VoxelSize;
 
     /// <summary>
+    /// Maximum distance the 3D density surface can move from the primary
+    /// heightmap at a world position. Spawn parking uses it to remain above even
+    /// the broad folds on a macro mountain face.
+    /// </summary>
+    public float SurfaceVariationMeters(float x, float z) =>
+        _generator.OverhangBandAt(
+            Coords.WorldPosToVoxelAxis(x),
+            Coords.WorldPosToVoxelAxis(z)) * VoxelConstants.VoxelSize;
+
+    /// <summary>
     /// Changes the live LOD0 radii. Generation may extend beyond view so terrain
     /// is ready before it becomes visible, but never the reverse. Invalid values
     /// are clamped to the deliberately conservative debug range.
@@ -791,10 +801,11 @@ public partial class ChunkManager : Node3D
         int vx = Coords.WorldPosToVoxelAxis(x);
         int vz = Coords.WorldPosToVoxelAxis(z);
         int surface = _generator.SurfaceY(vx, vz, 0);
-        int minY = Math.Max(0, surface - VoxelConstants.OverhangBandVoxels);
+        int band = _generator.OverhangBandAt(vx, vz);
+        int minY = Math.Max(0, surface - band);
         int maxY = Math.Min(
             VoxelConstants.WorldHeightVoxels - 1,
-            surface + VoxelConstants.OverhangBandVoxels);
+            surface + band);
         int minChunkY = Coords.WorldToChunkAxis(minY);
         int maxChunkY = Coords.WorldToChunkAxis(maxY);
         bool foundBody = false;
@@ -855,10 +866,9 @@ public partial class ChunkManager : Node3D
     /// Generates a whole column and queues mesh jobs only for the chunks that
     /// have a surface in them.
     ///
-    /// This is where the phase 3 height cache pays off: of the 16 chunks stacked
-    /// in a column, typically 2 or 3 are mixed and the rest are uniform air or
-    /// stone. Uniform chunks short-circuit completely — no mesh job, no snapshot,
-    /// no node, no entry in the render set.
+    /// This is where the height cache pays off: of the 32 chunks stacked in a
+    /// column, only the density surface, caves, and exposed cliff-wall chunks need
+    /// meshes. Buried stone and open air still short-circuit without allocation.
     /// </summary>
     private void ProcessColumn(ChunkKey key)
     {
@@ -867,7 +877,8 @@ public partial class ChunkManager : Node3D
         for (int cy = 0; cy < VoxelConstants.WorldHeightChunks; cy++)
         {
             var chunkKey = new ChunkKey(key.X, cy, key.Z);
-            if (GetChunk(chunkKey, column).IsUniform) continue;
+            Chunk chunk = GetChunk(chunkKey, column);
+            if (!NeedsMesh(chunkKey, chunk, column)) continue;
 
             QueueCurrentMesh(chunkKey);
         }
@@ -877,7 +888,8 @@ public partial class ChunkManager : Node3D
     {
         ChunkKey key = job.Key;
         Chunk chunk = GetChunk(key);
-        if (chunk.IsUniform) return;
+        HeightCache column = GetColumn(key.X, key.Z);
+        if (!NeedsMesh(key, chunk, column)) return;
 
         // Reads the real neighbors, so faces on a shared border are suppressed on
         // both sides. Once built, meshing touches nothing else — no locks, no
@@ -899,7 +911,6 @@ public partial class ChunkManager : Node3D
             _ => cube,
         };
         MeshData? fluid = GreedyMesher.Build(snapshot, MeshPass.Fluid);
-        HeightCache column = GetColumn(key.X, key.Z);
         MeshData? foliage = FoliageMesher.Build(
             key,
             column.Plants,
@@ -912,6 +923,10 @@ public partial class ChunkManager : Node3D
             new MeshResult(key, job.Style, job.Revision, opaque, fluid, foliage, cube),
             MeshPriority(key));
     }
+
+    private static bool NeedsMesh(ChunkKey key, Chunk chunk, HeightCache column) =>
+        !chunk.IsUniform
+        || chunk.IsOpaqueUniform && column.MayExposeUniformStone(key.Y);
 
     private (TerrainMeshStyle Style, int Revision) CurrentMeshBuild()
     {

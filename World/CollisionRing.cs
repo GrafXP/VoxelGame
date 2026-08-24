@@ -12,7 +12,7 @@ namespace VoxelGame;
 /// invisible except as a frame-time spike.
 ///
 /// The distance is 3D, unlike the streaming radii, which are horizontal. Columns
-/// are 16 chunks tall and the player touches two of them; building collision for
+/// are 32 chunks tall and the player touches two of them; building collision for
 /// the other fourteen would be most of the cost of the feature for none of the
 /// benefit.
 /// </summary>

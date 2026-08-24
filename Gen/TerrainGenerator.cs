@@ -62,6 +62,21 @@ public sealed class TerrainGenerator
         return HeightInBaseVoxels(wx * cell, wz * cell, cell, out _) / (1 << lod);
     }
 
+    /// <summary>
+    /// Hard vertical density bound at a surface column. Macro mountain envelopes
+    /// fade from the ordinary three-metre undercut band to a 24-metre band.
+    /// </summary>
+    public int OverhangBandAt(int wx, int wz, int lod = 0)
+    {
+        if (lod != 0) return 0;
+        _macroLandforms.TrySample(
+            wx * VoxelConstants.VoxelSize,
+            wz * VoxelConstants.VoxelSize,
+            out MacroLandformSample macro);
+        MountainOverhangProfile(macro, out int band, out _);
+        return band;
+    }
+
     public BiomeSample BiomeAt(int wx, int wz, int lod)
     {
         float cell = VoxelConstants.VoxelSize * (1 << lod);
@@ -99,13 +114,16 @@ public sealed class TerrainGenerator
     /// <summary>
     /// Samples the 32×32 heightmap shared by every chunk in one column. This is
     /// the whole reason chunk generation is cheap: 1,024 noise samples serve all
-    /// 16 chunks of the column, and the min/max that falls out of them decides
+    /// 32 chunks of the column, and the min/max that falls out of them decides
     /// most of those chunks without touching a voxel.
     /// </summary>
     public HeightCache BuildColumn(int chunkX, int chunkZ, byte lod = 0)
     {
         int[] surface = new int[VoxelConstants.ChunkSizeSquared];
         var biomes = new BiomeSample[VoxelConstants.ChunkSizeSquared];
+        int[]? overhangBands = lod == 0 ? new int[VoxelConstants.ChunkSizeSquared] : null;
+        float[]? mountainWeights = lod == 0 ? new float[VoxelConstants.ChunkSizeSquared] : null;
+        bool hasMountainOverhang = false;
         int baseX = Coords.ChunkToWorldAxis(chunkX);
         int baseZ = Coords.ChunkToWorldAxis(chunkZ);
         float cell = VoxelConstants.VoxelSize * (1 << lod);
@@ -119,8 +137,38 @@ public sealed class TerrainGenerator
                 (baseX + lx) * cell,
                 (baseZ + lz) * cell,
                 cell,
-                out BiomeSample biome) / lodScale);
+                out BiomeSample biome,
+                out MacroLandformSample macro) / lodScale);
             biomes[index] = biome;
+
+            if (overhangBands is not null && mountainWeights is not null)
+            {
+                MountainOverhangProfile(macro, out int band, out float weight);
+                overhangBands[index] = band;
+                mountainWeights[index] = weight;
+                hasMountainOverhang |= weight > 0f;
+            }
+        }
+
+        int? minBorderSurfaceCeiling = null;
+        if (lod == 0)
+        {
+            int borderMin = int.MaxValue;
+            for (int lz = -1; lz <= Size; lz++)
+            for (int lx = -1; lx <= Size; lx++)
+            {
+                if ((uint)lx < Size && (uint)lz < Size) continue;
+
+                int height = (int)MathF.Floor(HeightInBaseVoxels(
+                    (baseX + lx) * cell,
+                    (baseZ + lz) * cell,
+                    cell,
+                    out _,
+                    out MacroLandformSample macro));
+                MountainOverhangProfile(macro, out int band, out _);
+                borderMin = Math.Min(borderMin, height + band);
+            }
+            minBorderSurfaceCeiling = borderMin;
         }
 
         PlantLayout plants = PlantLayout.Empty;
@@ -150,7 +198,16 @@ public sealed class TerrainGenerator
             plants = _plants.BuildColumn(chunkX, chunkZ, SiteAt, GroundAt);
         }
 
-        return new HeightCache(chunkX, chunkZ, lod, surface, biomes, plants);
+        return new HeightCache(
+            chunkX,
+            chunkZ,
+            lod,
+            surface,
+            biomes,
+            plants,
+            overhangBands,
+            hasMountainOverhang ? mountainWeights : null,
+            minBorderSurfaceCeiling);
     }
 
     /// <summary>Generates one chunk, sampling its column heightmap first. Convenience for tests and one-offs.</summary>
@@ -185,7 +242,7 @@ public sealed class TerrainGenerator
         bool caveCanReachChunk = top >= VoxelConstants.CaveFloorVoxels;
 
         CaveField? sampledCaves = caveCanReachChunk ? _carver.SampleCaves(key) : null;
-        int lowestMouth = column.MinSurfaceY - band
+        int lowestMouth = column.MinSurfaceFloorY(band)
             - VoxelConstants.CaveCeilingVoxels
             - VoxelConstants.CaveMouthDepthVoxels;
         bool mouthCanReachChunk = top >= lowestMouth;
@@ -194,14 +251,34 @@ public sealed class TerrainGenerator
             && sampledCaves?.MayContain(VoxelConstants.CaveMouthRadius) == true;
         CaveField? caves = cavePossible ? sampledCaves : null;
 
+        CaveField? cavesAbove = null;
+        bool anySurfaceProfileCanReach = column.MinSurfaceFloorY(band)
+            <= top + VoxelConstants.SoilDepthVoxels;
+        if (anySurfaceProfileCanReach && column.MaxSurfaceCeilingY(band) > top)
+        {
+            CaveField sampledAbove = _carver.SampleCaves(key.Offset(0, 1, 0));
+            if (sampledAbove.MayContain(VoxelConstants.CaveMouthRadius))
+                cavesAbove = sampledAbove;
+        }
+
         if (column.Classify(key.Y, band, cavePossible) == ChunkFill.Stone)
         {
             return new Chunk(key, VoxelType.Stone);
         }
 
         TrilinearField overhangs = _carver.SampleOverhangs(key);
-        TrilinearField? overhangsAbove = column.MaxSurfaceY + band > top
+        TrilinearField? overhangsAbove = column.MaxSurfaceCeilingY(band) > top
             ? _carver.SampleOverhangs(key.Offset(0, 1, 0))
+            : null;
+        bool mountainBandCanReachChunk = column.HasMountainOverhang
+            && top + VoxelConstants.SoilDepthVoxels >= column.MinSurfaceFloorY(band)
+            && bottom <= column.MaxSurfaceCeilingY(band);
+        TrilinearField? mountainOverhangs = mountainBandCanReachChunk
+            ? _carver.SampleMountainOverhangs(key)
+            : null;
+        TrilinearField? mountainOverhangsAbove = mountainBandCanReachChunk
+            && column.MaxSurfaceCeilingY(band) > top
+            ? _carver.SampleMountainOverhangs(key.Offset(0, 1, 0))
             : null;
 
         var chunk = new Chunk(key, VoxelType.Air);
@@ -211,14 +288,17 @@ public sealed class TerrainGenerator
         for (int lx = 0; lx < Size; lx++)
         {
             int surface = column.SurfaceY(lx, lz);
+            int columnBand = column.OverhangBand(lx, lz);
+            float mountainWeight = column.MountainOverhangWeight(lx, lz);
             BiomeSample biome = column.BiomeAt(lx, lz);
             // Only inspect above the chunk when a surface-connected soil profile
             // can actually reach back into it. Far underground every solid here
             // is stone, and a cave crossing the upper boundary starts a stone cave
             // floor either way, so sampling another chunk would change no answer.
-            bool surfaceProfileCanReach = surface - band <= top + VoxelConstants.SoilDepthVoxels;
+            bool surfaceProfileCanReach = surface - columnBand
+                <= top + VoxelConstants.SoilDepthVoxels;
             int start = surfaceProfileCanReach
-                ? Math.Min(top + VoxelConstants.SoilDepthVoxels, surface + band)
+                ? Math.Min(top + VoxelConstants.SoilDepthVoxels, surface + columnBand)
                 : top;
             bool inSolidRun = false;
             int runTop = int.MinValue;
@@ -226,7 +306,19 @@ public sealed class TerrainGenerator
             for (int y = start; y >= bottom; y--)
             {
                 bool solid = SolidAt(
-                    lx, lz, y, bottom, surface, caves, overhangs, overhangsAbove);
+                    lx,
+                    lz,
+                    y,
+                    bottom,
+                    surface,
+                    columnBand,
+                    mountainWeight,
+                    caves,
+                    cavesAbove,
+                    overhangs,
+                    overhangsAbove,
+                    mountainOverhangs,
+                    mountainOverhangsAbove);
 
                 if (!solid)
                 {
@@ -245,7 +337,7 @@ public sealed class TerrainGenerator
                 // Only a run connected to the bounded surface band receives a
                 // surface profile. A new run under cave air is a cave floor and
                 // stays stone, even though it too has a topmost solid voxel.
-                VoxelType material = runTop >= surface - band
+                VoxelType material = runTop >= surface - columnBand
                     ? Material(y, runTop, surface, seaLevel, beach, biome, key.Lod)
                     : VoxelType.Stone;
                 chunk.Set(lx, y - bottom, lz, material);
@@ -320,11 +412,15 @@ public sealed class TerrainGenerator
         int worldY,
         int chunkBottom,
         int surface,
+        int band,
+        float mountainWeight,
         CaveField? caves,
+        CaveField? cavesAbove,
         TrilinearField overhangs,
-        TrilinearField? overhangsAbove)
+        TrilinearField? overhangsAbove,
+        TrilinearField? mountainOverhangs,
+        TrilinearField? mountainOverhangsAbove)
     {
-        int band = VoxelConstants.OverhangBandVoxels;
         bool solid;
 
         if (worldY < surface - band)
@@ -342,23 +438,41 @@ public sealed class TerrainGenerator
                 ? overhangs
                 : overhangsAbove ?? throw new InvalidOperationException("Missing overhang field above chunk.");
             int sampleY = localY < Size ? localY : localY - Size;
-            float density = Math.Clamp(
+            float ordinaryDensity = Math.Clamp(
                 field.Sample(lx, sampleY, lz) * VoxelConstants.OverhangStrength,
                 -1f,
                 1f);
+            float density = ordinaryDensity;
+            if (mountainWeight > 0f)
+            {
+                TrilinearField mountainField = localY < Size
+                    ? mountainOverhangs
+                        ?? throw new InvalidOperationException("Missing mountain overhang field.")
+                    : mountainOverhangsAbove
+                        ?? throw new InvalidOperationException("Missing mountain overhang field above chunk.");
+                float mountainDensity = Math.Clamp(
+                    mountainField.Sample(lx, sampleY, lz)
+                        * VoxelConstants.MountainOverhangStrength,
+                    -1f,
+                    1f);
+                density += (mountainDensity - density) * mountainWeight;
+            }
             solid = worldY <= surface + band * density;
         }
 
-        if (!solid || caves is null) return solid;
+        if (!solid || caves is null && cavesAbove is null) return solid;
         if (worldY < VoxelConstants.CaveFloorVoxels) return true;
         int ly = worldY - chunkBottom;
-        if ((uint)ly >= Size) return solid;
+        CaveField? caveField = ly < Size ? caves : cavesAbove;
+        if (caveField is null) return solid;
+        int caveSampleY = ly < Size ? ly : ly - Size;
+        if ((uint)caveSampleY >= Size) return solid;
 
         int ceiling = surface - band - VoxelConstants.CaveCeilingVoxels;
         float radius = worldY > ceiling - VoxelConstants.CaveMouthDepthVoxels
             ? VoxelConstants.CaveMouthRadius
             : VoxelConstants.CaveThreshold;
-        return !caves.IsTunnel(lx, ly, lz, radius);
+        return !caveField.IsTunnel(lx, caveSampleY, lz, radius);
     }
 
     /// <summary>
@@ -368,16 +482,30 @@ public sealed class TerrainGenerator
     /// </summary>
     private int? PlantGroundAt(int wx, int wz, int surface)
     {
-        int band = VoxelConstants.OverhangBandVoxels;
+        _macroLandforms.TrySample(
+            wx * VoxelConstants.VoxelSize,
+            wz * VoxelConstants.VoxelSize,
+            out MacroLandformSample macro);
+        MountainOverhangProfile(macro, out int band, out float mountainWeight);
         int top = Math.Min(VoxelConstants.WorldHeightVoxels - 1, surface + band);
         int bottom = Math.Max(0, surface - band);
 
         for (int y = top; y >= bottom; y--)
         {
-            float density = Math.Clamp(
+            float ordinaryDensity = Math.Clamp(
                 _carver.SampleOverhangAt(wx, y, wz) * VoxelConstants.OverhangStrength,
                 -1f,
                 1f);
+            float density = ordinaryDensity;
+            if (mountainWeight > 0f)
+            {
+                float mountainDensity = Math.Clamp(
+                    _carver.SampleMountainOverhangAt(wx, y, wz)
+                        * VoxelConstants.MountainOverhangStrength,
+                    -1f,
+                    1f);
+                density += (mountainDensity - density) * mountainWeight;
+            }
             if (y > surface + band * density) continue;
 
             if (y >= VoxelConstants.CaveFloorVoxels)
@@ -501,7 +629,15 @@ public sealed class TerrainGenerator
     /// <paramref name="cell"/> is the sampling grid spacing in meters, which is
     /// what the Nyquist octave clamp keys off.
     /// </summary>
-    private float HeightInBaseVoxels(float mx, float mz, float cell, out BiomeSample biome)
+    private float HeightInBaseVoxels(float mx, float mz, float cell, out BiomeSample biome) =>
+        HeightInBaseVoxels(mx, mz, cell, out biome, out _);
+
+    private float HeightInBaseVoxels(
+        float mx,
+        float mz,
+        float cell,
+        out BiomeSample biome,
+        out MacroLandformSample macro)
     {
         biome = _biomes.Sample(mx, mz);
         float voxels = BaseTerrainHeight(mx, mz, cell, biome, out float dx, out float dz);
@@ -529,12 +665,34 @@ public sealed class TerrainGenerator
         // Ranges and canyon systems are a separate, horizon-scale layer. Apply
         // them last so the 96 m local landmarks add detail without flattening
         // the much broader silhouette.
-        if (_macroLandforms.TrySample(mx, mz, out MacroLandformSample macro))
+        if (_macroLandforms.TrySample(mx, mz, out macro))
             voxels = MacroLandforms.ApplyHeight(macro, voxels, biome);
+        else
+            macro = default;
 
         // Leave a voxel of floor and a voxel of sky, so no column is ever bottomless
         // or pokes through the top of the world.
         return Math.Clamp(voxels, 1f, VoxelConstants.WorldHeightVoxels - 2f);
+    }
+
+    private static void MountainOverhangProfile(
+        MacroLandformSample macro,
+        out int band,
+        out float weight)
+    {
+        if (macro.Kind != MacroLandformKind.MountainRange)
+        {
+            band = VoxelConstants.OverhangBandVoxels;
+            weight = 0f;
+            return;
+        }
+
+        float t = Math.Clamp((macro.Envelope - 0.06f) / 0.64f, 0f, 1f);
+        weight = t * t * (3f - 2f * t);
+        band = (int)MathF.Round(
+            VoxelConstants.OverhangBandVoxels
+            + (VoxelConstants.MountainOverhangBandVoxels
+                - VoxelConstants.OverhangBandVoxels) * weight);
     }
 
     private float BaseTerrainHeight(

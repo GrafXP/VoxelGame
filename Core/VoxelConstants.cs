@@ -21,8 +21,12 @@ public static class VoxelConstants
     /// </summary>
     public const int ChunkSize = 32;
 
-    /// <summary>Vertical world extent in chunks — 512 voxels, 128 m.</summary>
-    public const int WorldHeightChunks = 16;
+    /// <summary>
+    /// Vertical world extent in chunks — 1,024 voxels, 256 m. The upper half is
+    /// mostly allocation-free air outside the macro ranges, but gives exceptional
+    /// peaks enough room to rise through and above the cloud deck.
+    /// </summary>
+    public const int WorldHeightChunks = 32;
 
     /// <summary>Default LOD0 view radius in chunks — 64 m.</summary>
     public const int ViewDistanceChunks = 8;
@@ -83,12 +87,9 @@ public static class VoxelConstants
     /// <summary>
     /// Mean surface height, in LOD0 voxels — 64 m, the middle of the world.
     ///
-    /// <see cref="TerrainBaseVoxels"/> ± <see cref="TerrainAmplitudeVoxels"/> is
-    /// deliberately <i>inside</i> <c>[1, WorldHeightVoxels - 2]</c>, so the clamp in
-    /// <c>TerrainGenerator</c> can never fire. A clamp that fires is a dead-flat
-    /// mesa at the ceiling or a dead-flat floor at bedrock, and it appears only in
-    /// the rare column that reaches the extreme — i.e. exactly where nobody looks
-    /// until they are standing on it.
+    /// The broad base field remains centered here; macro ranges and canyon rims
+    /// apply their own explicit headroom limits before the generator's final
+    /// safety clamp. A clamp that fires would form a dead-flat ceiling or floor.
     /// </summary>
     public const int TerrainBaseVoxels = 256;
 
@@ -97,9 +98,8 @@ public static class VoxelConstants
     ///
     /// Nominal, because gradient fBm never reaches its own extremes: measured over
     /// 736k samples across 6 km the field spans −0.651 to +0.601, so the surface
-    /// really lands between 24 m and 101 m — 77 m of relief in a 128 m world. The
-    /// previous ±24 m put the whole world between 19 m and 41 m and left two thirds
-    /// of the vertical extent unused.
+    /// base terrain really lands between 24 m and 101 m. Macro landforms are a
+    /// separate layer and can raise summits above 190 m.
     /// </summary>
     public const float TerrainAmplitudeVoxels = 248f;
 
@@ -181,30 +181,34 @@ public static class VoxelConstants
     // ---- Macro landforms ----
 
     /// <summary>Placement grid for horizon-scale ranges and canyon systems.</summary>
-    public const float MacroLandformCellMeters = 768f;
+    public const float MacroLandformCellMeters = 1536f;
 
     /// <summary>Maximum center jitter; leaves non-overlapping compact supports.</summary>
-    public const float MacroLandformJitterMeters = 24f;
+    public const float MacroLandformJitterMeters = 48f;
 
-    /// <summary>Half-length range for macro features: 480–680 m end to end.</summary>
-    public const float MacroLandformLongRadiusMinMeters = 240f;
-    public const float MacroLandformLongRadiusMaxMeters = 340f;
+    /// <summary>Half-length range for macro features: 1.12–1.44 km end to end.</summary>
+    public const float MacroLandformLongRadiusMinMeters = 560f;
+    public const float MacroLandformLongRadiusMaxMeters = 720f;
 
-    /// <summary>Mountain ranges are 140–220 m wide.</summary>
-    public const float MountainRangeShortRadiusMinMeters = 70f;
-    public const float MountainRangeShortRadiusMaxMeters = 110f;
+    /// <summary>Mountain chains are 240–400 m wide.</summary>
+    public const float MountainRangeShortRadiusMinMeters = 120f;
+    public const float MountainRangeShortRadiusMaxMeters = 200f;
 
-    /// <summary>Grand canyons are 120–180 m wide, including their outer rims.</summary>
-    public const float GrandCanyonShortRadiusMinMeters = 60f;
-    public const float GrandCanyonShortRadiusMaxMeters = 90f;
+    /// <summary>Grand canyons are 200–320 m wide, including their outer rims.</summary>
+    public const float GrandCanyonShortRadiusMinMeters = 100f;
+    public const float GrandCanyonShortRadiusMaxMeters = 160f;
 
-    /// <summary>Mountain lift is 35–50 m before biome affinity/headroom limiting.</summary>
-    public const float MountainRangeAmplitudeMinVoxels = 140f;
-    public const float MountainRangeAmplitudeMaxVoxels = 200f;
+    /// <summary>
+    /// Mountain lift is 120–170 m before biome affinity/headroom limiting. The
+    /// heightmap leaves a 24 m density band above it, so the tallest generated
+    /// rock remains inside the 256 m world.
+    /// </summary>
+    public const float MountainRangeAmplitudeMinVoxels = 480f;
+    public const float MountainRangeAmplitudeMaxVoxels = 680f;
 
-    /// <summary>Canyon depth is 22.5–37.5 m before the dry-floor limit.</summary>
-    public const float GrandCanyonDepthMinVoxels = 90f;
-    public const float GrandCanyonDepthMaxVoxels = 150f;
+    /// <summary>Canyon relief is 90–130 m before the dry-floor limit.</summary>
+    public const float GrandCanyonDepthMinVoxels = 360f;
+    public const float GrandCanyonDepthMaxVoxels = 520f;
 
     /// <summary>
     /// Voxels of soil above stone — the topmost is grass (or sand), the rest dirt.
@@ -295,6 +299,26 @@ public static class VoxelConstants
     /// three meters. Its hard bound is what keeps height-cache classification sound.
     /// </summary>
     public const int OverhangBandVoxels = 12;
+
+    /// <summary>
+    /// Maximum mountain-only density band — 24 m on either side of the primary
+    /// ridge height. It fades in with the range envelope, leaving ordinary
+    /// terrain on the cheaper three-metre band above.
+    /// </summary>
+    public const int MountainOverhangBandVoxels = 96;
+
+    /// <summary>Horizontal scale of the broad mountain cliff density field.</summary>
+    public const float MountainOverhangWavelengthMeters = 80f;
+
+    /// <summary>
+    /// Vertical scale of mountain folds. A long vertical wavelength makes whole
+    /// shelves and undercut faces instead of stacks of one-metre floating noise.
+    /// </summary>
+    public const float MountainOverhangVerticalWavelengthMeters = 24f;
+
+    public const int MountainOverhangOctaves = 2;
+
+    public const float MountainOverhangStrength = 2.1f;
 
     // ---- Water (PLAN.md phase 5.3) ----
 
@@ -496,6 +520,13 @@ public static class VoxelConstants
     /// physics tick resolves downward instead of out of a wall.</summary>
     public const float SpawnClearanceMeters = 0.05f;
 
+    /// <summary>
+    /// Default start is a walkable southern shoulder with the spawn mountain
+    /// rising ahead. Command-line X/Z flags still override both coordinates.
+    /// </summary>
+    public const float DefaultSpawnXMeters = 0f;
+    public const float DefaultSpawnZMeters = 32f;
+
     /// <summary>Give up waiting for terrain and spawn on the generator's height anyway.</summary>
     public const float SpawnTimeoutSeconds = 20f;
 
@@ -696,8 +727,9 @@ public static class VoxelConstants
     // deltas as terrain nobody placed.
 
     /// <summary>
-    /// Cloud deck altitude, in meters. Terrain now peaks near 101 m, so 96 m put
-    /// the deck inside the mountains.
+    /// Cloud deck altitude, in meters. Ordinary terrain remains below it, while
+    /// exceptional macro ranges deliberately climb through the deck and expose
+    /// summits above the clouds.
     ///
     /// Bounded from both sides, and the lower bound is the interesting one. The
     /// deck only enters the frame past <c>(altitude - eye) / tan(halfFovY)</c>, and
@@ -705,7 +737,7 @@ public static class VoxelConstants
     /// case is a player in the deepest valley, who needs the deck to reach
     /// <c>(144 - 24) / 0.39 = 305 m</c>. That is what set
     /// <see cref="CloudVoxelMeters"/>. Higher than this and the sky goes empty in
-    /// valleys; lower and the peaks poke through it.
+    /// valleys; lower and too much ordinary terrain would enter it.
     /// </summary>
     public const float CloudAltitudeMeters = 144f;
 
@@ -876,6 +908,6 @@ public static class VoxelConstants
     /// <summary>Edge length of one LOD0 chunk, in meters.</summary>
     public const float ChunkWorldSize = ChunkSize * VoxelSize;
 
-    /// <summary>Vertical world extent in LOD0 voxels — 512, i.e. 128 m.</summary>
+    /// <summary>Vertical world extent in LOD0 voxels — 1,024, i.e. 256 m.</summary>
     public const int WorldHeightVoxels = WorldHeightChunks * ChunkSize;
 }

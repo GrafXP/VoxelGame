@@ -32,7 +32,7 @@ public class CollisionRingTests
     [Fact]
     public void VerticalDistanceCounts()
     {
-        // Unlike the streaming radii, this one is 3D: a column is 16 chunks tall
+        // Unlike the streaming radii, this one is 3D: a column is 32 chunks tall
         // and the player touches two of them.
         Assert.False(CollisionRing.ShouldBuild(At(0, R + 1, 0), 0, 0, 0));
         Assert.False(CollisionRing.ShouldKeep(At(0, VoxelConstants.WorldHeightChunks - 1, 0), 0, 0, 0));
