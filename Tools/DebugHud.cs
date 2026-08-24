@@ -24,7 +24,9 @@ public partial class DebugHud : CanvasLayer
     private PanelContainer _settings = null!;
     private SpinBox _viewDistance = null!;
     private SpinBox _generationDistance = null!;
+    private OptionButton _meshStyle = null!;
     private bool _syncingDistances;
+    private bool _syncingMeshStyle;
     private bool _hudVisible;
     private double _untilRefresh;
 
@@ -104,7 +106,7 @@ public partial class DebugHud : CanvasLayer
             OffsetLeft = -302f,
             OffsetTop = 10f,
             OffsetRight = -12f,
-            OffsetBottom = 154f,
+            OffsetBottom = 194f,
             MouseFilter = Control.MouseFilterEnum.Stop,
         };
         panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
@@ -131,7 +133,7 @@ public partial class DebugHud : CanvasLayer
 
         var title = new Label
         {
-            Text = "STREAMING DISTANCE",
+            Text = "WORLD DISPLAY",
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         title.AddThemeFontSizeOverride("font_size", 14);
@@ -142,6 +144,19 @@ public partial class DebugHud : CanvasLayer
         grid.AddThemeConstantOverride("h_separation", 10);
         grid.AddThemeConstantOverride("v_separation", 5);
         rows.AddChild(grid);
+
+        grid.AddChild(new Label { Text = "Mesh", MouseFilter = Control.MouseFilterEnum.Ignore });
+        _meshStyle = new OptionButton
+        {
+            CustomMinimumSize = new Vector2(160f, 30f),
+            TooltipText = "Regenerate loaded terrain with a different mesher. Shortcut: M",
+        };
+        foreach (TerrainMeshStyle style in TerrainMeshStyles.All)
+        {
+            _meshStyle.AddItem(style.DisplayName(), (int)style);
+        }
+        _meshStyle.Select((int)_world.MeshStyle);
+        grid.AddChild(_meshStyle);
 
         grid.AddChild(new Label { Text = "View", MouseFilter = Control.MouseFilterEnum.Ignore });
         _viewDistance = CreateDistanceBox(
@@ -159,13 +174,14 @@ public partial class DebugHud : CanvasLayer
 
         var hint = new Label
         {
-            Text = "Esc releases the cursor  ·  1 chunk = 8 m",
+            Text = "M remeshes terrain  ·  Esc releases cursor",
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         hint.AddThemeFontSizeOverride("font_size", 12);
         hint.AddThemeColorOverride("font_color", new Color(0.66f, 0.72f, 0.82f));
         rows.AddChild(hint);
 
+        _meshStyle.ItemSelected += OnMeshStyleSelected;
         _viewDistance.ValueChanged += OnViewDistanceChanged;
         _generationDistance.ValueChanged += OnGenerationDistanceChanged;
         return panel;
@@ -184,6 +200,13 @@ public partial class DebugHud : CanvasLayer
         Suffix = " chunks",
         TooltipText = tooltip,
     };
+
+    private void OnMeshStyleSelected(long index)
+    {
+        if (_syncingMeshStyle) return;
+        _world.SetMeshStyle((TerrainMeshStyle)_meshStyle.GetItemId((int)index));
+        _untilRefresh = 0.0;
+    }
 
     private void OnViewDistanceChanged(double value)
     {
@@ -233,8 +256,15 @@ public partial class DebugHud : CanvasLayer
         double frameMs = fps > 0 ? 1000.0 / fps : 0.0;
         string cameraMode = _player?.Camera.Current == true ? "PLAYER" : "FREECAM";
 
+        if (_meshStyle.Selected != (int)_world.MeshStyle)
+        {
+            _syncingMeshStyle = true;
+            _meshStyle.Select((int)_world.MeshStyle);
+            _syncingMeshStyle = false;
+        }
+
         _text.Clear();
-        _text.Append("VOXELGAME  |  F3 HUD  ·  F camera  ·  Esc cursor\n");
+        _text.Append("VOXELGAME  |  F3 HUD  ·  F camera  ·  M mesh  ·  Esc cursor\n");
         _text.Append($"{fps,3} fps  {frameMs,5:F1} ms  |  {cameraMode}  |  chunk {chunk}\n");
         _text.Append($"pos {position.X,7:F1}  {position.Y,6:F1}  {position.Z,7:F1} m");
 
@@ -261,7 +291,7 @@ public partial class DebugHud : CanvasLayer
             _text.Append('\n');
         }
 
-        _text.Append($"world   {_world.LoadedColumns} columns  {_world.LoadedChunks} chunks  ");
+        _text.Append($"world   {_world.MeshStyle.DisplayName()}  |  {_world.LoadedColumns} columns  {_world.LoadedChunks} chunks  ");
         _text.Append($"{_world.MeshNodes} chunks/{_world.MeshInstances} mesh instances  ");
         _text.Append($"jobs {_world.PendingJobs}+{_world.PendingResults}\n");
         _text.Append($"stream  {_world.ViewDistanceChunks} view / {_world.GenerationDistanceChunks} generate / ");

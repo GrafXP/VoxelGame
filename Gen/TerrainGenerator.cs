@@ -2,6 +2,9 @@ using System;
 
 namespace VoxelGame;
 
+/// <summary>One continuous primary-height sample and its resolved top material.</summary>
+public readonly record struct TerrainSurfaceSample(float Height, VoxelType Material, byte Tint);
+
 /// <summary>
 /// Turns a seed and a world position into voxels. A 2D heightmap is the primary
 /// driver, per PLAN.md phase 3. Phase 5.2 adds 3D caves and overhangs on a coarse
@@ -66,6 +69,26 @@ public sealed class TerrainGenerator
     }
 
     public byte BiomeTintAt(int wx, int wz, int lod) => BiomeAt(wx, wz, lod).TintIndex;
+
+    public TerrainSurfaceSample SurfaceAt(int wx, int wz, int lod)
+    {
+        float cell = VoxelConstants.VoxelSize * (1 << lod);
+        float height = HeightInBaseVoxels(wx * cell, wz * cell, cell, out BiomeSample biome)
+            / (1 << lod);
+        int surface = (int)MathF.Floor(height);
+        int seaLevel = VoxelConstants.SeaLevelVoxels >> lod;
+        int beach = VoxelConstants.BeachHeightVoxels >> lod;
+        VoxelType material = Material(surface, surface, surface, seaLevel, beach, biome, lod);
+        return new TerrainSurfaceSample(height, material, biome.TintIndex);
+    }
+
+    /// <summary>
+    /// Material on the primary heightfield surface. Alternative heightfield
+    /// meshers use this without regenerating a voxel column merely to recover
+    /// its biome-aware top color.
+    /// </summary>
+    public VoxelType SurfaceMaterialAt(int wx, int wz, int lod)
+        => SurfaceAt(wx, wz, lod).Material;
 
     public SmallPlantPlacement[] BuildCavePlants(Chunk chunk, HeightCache column) =>
         _plants.BuildCavePlants(chunk, column);

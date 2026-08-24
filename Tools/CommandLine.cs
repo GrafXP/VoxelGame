@@ -18,6 +18,7 @@ namespace VoxelGame;
 /// <item><c>--yaw &lt;degrees&gt;</c> / <c>--pitch &lt;degrees&gt;</c> — aim the view, so the sky can be photographed.</item>
 /// <item><c>--x &lt;meters&gt;</c> / <c>--z &lt;meters&gt;</c> — start a debug run at a chosen world column.</item>
 /// <item><c>--hud</c> — keep the debug HUD visible in an unattended screenshot.</item>
+/// <item><c>--mesh &lt;cubes|heightfield|faceted|organic&gt;</c> — choose the initial terrain mesher.</item>
 /// </list>
 /// </summary>
 public static class CommandLine
@@ -34,6 +35,7 @@ public static class CommandLine
     public const string PositionXFlag = "--x";
     public const string PositionZFlag = "--z";
     public const string DebugHudFlag = "--hud";
+    public const string MeshStyleFlag = "--mesh";
 
     /// <summary>
     /// True when a debug tool is driving. Nothing may grab the real mouse cursor

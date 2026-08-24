@@ -5,6 +5,7 @@ public enum MeshPass : byte
 {
     Opaque,
     Fluid,
+    Trees,
 }
 
 /// <summary>
@@ -18,6 +19,7 @@ public static class MeshPassRules
     {
         MeshPass.Opaque => type.IsOpaque(),
         MeshPass.Fluid => type.IsFluid(),
+        MeshPass.Trees => type is VoxelType.Trunk or VoxelType.Leaves,
         _ => false,
     };
 

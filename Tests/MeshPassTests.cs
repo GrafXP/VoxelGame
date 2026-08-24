@@ -22,6 +22,15 @@ public class MeshPassTests
     }
 
     [Fact]
+    public void TreePassContainsOnlySolidTreeVoxels()
+    {
+        Assert.True(MeshPassRules.Contains(VoxelType.Trunk, MeshPass.Trees));
+        Assert.True(MeshPassRules.Contains(VoxelType.Leaves, MeshPass.Trees));
+        Assert.False(MeshPassRules.Contains(VoxelType.Grass, MeshPass.Trees));
+        Assert.False(MeshPassRules.Contains(VoxelType.Water, MeshPass.Trees));
+    }
+
+    [Fact]
     public void WaterEmitsOnlyTowardNonOpaqueNonFluidNeighbors()
     {
         Assert.True(MeshPassRules.EmitsBoundary(

@@ -175,6 +175,25 @@ public class JobQueueTests
         Assert.Equal(3, column.Key.Z);
     }
 
+    [Fact]
+    public void RemovingMeshJobsKeepsColumnRequestsAndMeshMetadata()
+    {
+        var queue = new JobQueue();
+        var key = new ChunkKey(4, 5, 6);
+        queue.Push(ChunkJob.ForMesh(key, TerrainMeshStyle.Faceted, 12), 0);
+        queue.Push(ChunkJob.ForColumn(2, 3), 1);
+
+        queue.RemoveMeshJobs();
+
+        Assert.Equal(1, queue.Count);
+        ChunkJob column = Take(queue);
+        Assert.Equal(ChunkJobKind.Column, column.Kind);
+
+        ChunkJob mesh = ChunkJob.ForMesh(key, TerrainMeshStyle.Faceted, 12);
+        Assert.Equal(TerrainMeshStyle.Faceted, mesh.Style);
+        Assert.Equal(12, mesh.Revision);
+    }
+
     private static ChunkJob Take(JobQueue queue)
     {
         Assert.True(queue.TryTake(out ChunkJob job));

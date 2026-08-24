@@ -60,6 +60,16 @@ public class TerrainGeneratorTests(ITestOutputHelper output)
             $"only {differences} of {VoxelConstants.ChunkSizeSquared} columns differed between seeds");
     }
 
+    [Fact]
+    public void SurfaceSampleMatchesTheGeneratorsExistingQueries()
+    {
+        TerrainSurfaceSample sample = Gen.SurfaceAt(-37, 81, 0);
+
+        Assert.Equal(Gen.GetHeight(-37, 81, 0), sample.Height);
+        Assert.Equal(Gen.SurfaceMaterialAt(-37, 81, 0), sample.Material);
+        Assert.Equal(Gen.BiomeTintAt(-37, 81, 0), sample.Tint);
+    }
+
     // ---- Seamlessness ----
 
     [Fact]

@@ -25,6 +25,7 @@
     <Compile Include="../Core/Chunk.cs" Link="Core/Chunk.cs" />
     <Compile Include="../Meshing/PaddedSnapshot.cs" Link="Meshing/PaddedSnapshot.cs" />
     <Compile Include="../Meshing/MeshPass.cs" Link="Meshing/MeshPass.cs" />
+    <Compile Include="../Meshing/TerrainMeshStyle.cs" Link="Meshing/TerrainMeshStyle.cs" />
     <Compile Include="../Gen/Noise.cs" Link="Gen/Noise.cs" />
     <Compile Include="../Gen/BiomeTable.cs" Link="Gen/BiomeTable.cs" />
     <Compile Include="../Gen/PlantGenerator.cs" Link="Gen/PlantGenerator.cs" />

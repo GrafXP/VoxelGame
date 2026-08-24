@@ -89,6 +89,8 @@ public partial class ChunkManager : Node3D
     private long _opaqueQuads;
     private long _fluidQuads;
     private long _foliageQuads;
+    private int _meshStyle = (int)TerrainMeshStyle.Cubes;
+    private int _meshRevision;
     private bool _focusValid;
 
     /// <summary>
@@ -125,6 +127,7 @@ public partial class ChunkManager : Node3D
     public int ViewDistanceChunks => _viewRadius;
     public int GenerationDistanceChunks => Volatile.Read(ref _generationRadius);
     public int EvictionDistanceChunks => GenerationDistanceChunks + VoxelConstants.StreamingHysteresisChunks;
+    public TerrainMeshStyle MeshStyle => (TerrainMeshStyle)Volatile.Read(ref _meshStyle);
     public long TotalUploads { get; private set; }
     public long TotalEvictions { get; private set; }
 
@@ -286,6 +289,40 @@ public partial class ChunkManager : Node3D
                + $"generate {generation} ({generation * VoxelConstants.ChunkWorldSize} m), "
                + $"evict {EvictionDistanceChunks}");
     }
+
+    /// <summary>
+    /// Selects a different geometry extractor and remeshes every loaded mixed
+    /// chunk. Old nodes stay visible until their replacements arrive through the
+    /// ordinary capped upload queue, so switching never blanks the world or
+    /// performs a large synchronous rebuild on the frame thread.
+    /// </summary>
+    public void SetMeshStyle(TerrainMeshStyle style)
+    {
+        if (!Enum.IsDefined(style)) style = TerrainMeshStyle.Cubes;
+        if (MeshStyle == style) return;
+
+        // Retain column jobs: the streaming request set already considers those
+        // columns requested, so dropping them would make permanent holes.
+        _jobs.RemoveMeshJobs();
+        _results.Clear();
+
+        Volatile.Write(ref _meshStyle, (int)style);
+        int revision = Interlocked.Increment(ref _meshRevision);
+
+        foreach ((ChunkKey key, Chunk chunk) in _chunks)
+        {
+            // Snapshot padding generates one ring of neighbor chunks on demand.
+            // They are cache entries, not requested render columns, and must not
+            // become visible work merely because the user changed meshers.
+            if (!_requestedColumns.Contains(Pack(key.X, key.Z))) continue;
+            if (chunk.IsUniform) continue;
+            _jobs.Push(ChunkJob.ForMesh(key, style, revision), MeshPriority(key));
+        }
+
+        GD.Print($"  Mesher  : {style.DisplayName()} — remeshing {_rendered.Count} loaded chunks");
+    }
+
+    public void CycleMeshStyle() => SetMeshStyle(MeshStyle.Next());
 
     /// <summary>
     /// Reads the loaded LOD0 voxel containing a world-space position. Missing or
@@ -481,6 +518,7 @@ public partial class ChunkManager : Node3D
 
         while (uploaded < VoxelConstants.MeshUploadsPerFrame && _results.TryTake(out MeshResult result))
         {
+            if (result.Revision != Volatile.Read(ref _meshRevision)) continue;
             if (HorizontalDistanceSquared(result.Key.X, result.Key.Z, chunkX, chunkZ) > limit) continue;
 
             Upload(result);
@@ -492,12 +530,14 @@ public partial class ChunkManager : Node3D
     {
         ChunkKey key = result.Key;
 
-        // A column can be evicted and re-requested while an old mesh job is still
-        // in flight, so a node may already be here. The newer data wins, and its
-        // collider goes with it — a stale body is worse than no body.
+        // A style remesh changes only render geometry. Collision always comes
+        // from the greedy cube hull, so an existing body can transfer directly
+        // to the replacement and the player never loses the ground mid-switch.
+        StaticBody3D? retainedBody = null;
         if (_rendered.Remove(key, out ChunkRender? previous))
         {
-            FreeCollider(previous);
+            retainedBody = previous.Body;
+            previous.Body = null;
             RemoveRenderStats(previous);
             previous.Node.QueueFree();
         }
@@ -516,12 +556,13 @@ public partial class ChunkManager : Node3D
 
         if (result.Opaque is not null)
         {
-            node.AddChild(new MeshInstance3D
+            var opaque = new MeshInstance3D
             {
                 Name = "Opaque",
                 Mesh = result.Opaque.ToArrayMesh(),
                 MaterialOverride = _material,
-            });
+            };
+            node.AddChild(opaque);
         }
 
         if (result.Fluid is not null)
@@ -547,16 +588,22 @@ public partial class ChunkManager : Node3D
         AddChild(node);
         var render = new ChunkRender(
             node,
-            result.Opaque?.Vertices ?? [],
-            result.Opaque?.Indices ?? [],
+            result.Collision?.Vertices ?? [],
+            result.Collision?.Indices ?? [],
             result.Opaque?.QuadCount ?? 0,
             result.Fluid?.QuadCount ?? 0,
             result.Foliage?.QuadCount ?? 0);
+        render.Body = retainedBody;
+        if (!render.HasCollisionGeometry && render.Body is not null)
+        {
+            FreeCollider(render);
+        }
         _rendered[key] = render;
         AddRenderStats(render);
         TotalUploads++;
 
-        if (result.Opaque is not null
+        if (render.HasCollisionGeometry
+            && render.Body is null
             && _colliderFocusValid
             && CollisionRing.ShouldBuild(key, _colliderFocus.X, _colliderFocus.Y, _colliderFocus.Z))
         {
@@ -675,11 +722,10 @@ public partial class ChunkManager : Node3D
     /// <summary>
     /// Turns one chunk's mesh into a static trimesh body.
     ///
-    /// PLAN.md phase 5 says to use the triangles the mesher already produced and
-    /// not to mesh twice, so the vertices and indices are the mesher's own —
-    /// <see cref="ChunkRender"/> holds them from upload precisely for this. The
-    /// alternative, reading them back out of the <see cref="ArrayMesh"/>, is a
-    /// synchronous GPU readback in the middle of a frame.
+    /// Collision deliberately keeps the greedy cube hull in every visual mode.
+    /// That makes a live remesh presentation-only from the player's perspective:
+    /// the existing body transfers to the new render without a missing-physics
+    /// frame, and movement behavior does not change between experiments.
     ///
     /// Scale is baked into the face positions rather than put on the body's
     /// transform. Scaled collision shapes are a well-known source of subtle
@@ -790,7 +836,8 @@ public partial class ChunkManager : Node3D
                 }
                 else
                 {
-                    ProcessMesh(job.Key);
+                    if (job.Revision != Volatile.Read(ref _meshRevision)) continue;
+                    ProcessMesh(job);
                 }
             }
             catch (Exception error)
@@ -822,12 +869,13 @@ public partial class ChunkManager : Node3D
             var chunkKey = new ChunkKey(key.X, cy, key.Z);
             if (GetChunk(chunkKey, column).IsUniform) continue;
 
-            _jobs.Push(ChunkJob.ForMesh(chunkKey), MeshPriority(chunkKey));
+            QueueCurrentMesh(chunkKey);
         }
     }
 
-    private void ProcessMesh(ChunkKey key)
+    private void ProcessMesh(ChunkJob job)
     {
+        ChunkKey key = job.Key;
         Chunk chunk = GetChunk(key);
         if (chunk.IsUniform) return;
 
@@ -838,7 +886,18 @@ public partial class ChunkManager : Node3D
             chunk,
             _neighborLookup,
             (wx, wz) => _generator.BiomeTintAt(wx, wz, key.Lod));
-        MeshData? opaque = GreedyMesher.Build(snapshot, MeshPass.Opaque);
+        MeshData? cube = GreedyMesher.Build(snapshot, MeshPass.Opaque);
+        MeshData? opaque = job.Style switch
+        {
+            TerrainMeshStyle.Heightfield => MeshData.Combine(
+                HeightfieldMesher.Build(key, _generator),
+                GreedyMesher.Build(snapshot, MeshPass.Trees)),
+            TerrainMeshStyle.Faceted => MeshData.Combine(
+                HeightfieldMesher.Build(key, _generator, faceted: true),
+                GreedyMesher.Build(snapshot, MeshPass.Trees)),
+            TerrainMeshStyle.Organic => SurfaceNetsMesher.Build(snapshot),
+            _ => cube,
+        };
         MeshData? fluid = GreedyMesher.Build(snapshot, MeshPass.Fluid);
         HeightCache column = GetColumn(key.X, key.Z);
         MeshData? foliage = FoliageMesher.Build(
@@ -846,11 +905,32 @@ public partial class ChunkManager : Node3D
             column.Plants,
             _generator.BuildCavePlants(chunk, column));
 
-        // Null means a chunk with voxels but no visible surface — fully enclosed
-        // by solid neighbors. Nothing to upload and nothing to record.
-        if (opaque is null && fluid is null && foliage is null) return;
+        // Empty replacements are still queued. During a live style change an old
+        // node may exist for a chunk that the new extractor legitimately emits
+        // nothing for, and only an explicit empty result can remove it.
+        _results.Push(
+            new MeshResult(key, job.Style, job.Revision, opaque, fluid, foliage, cube),
+            MeshPriority(key));
+    }
 
-        _results.Push(new MeshResult(key, opaque, fluid, foliage), MeshPriority(key));
+    private (TerrainMeshStyle Style, int Revision) CurrentMeshBuild()
+    {
+        while (true)
+        {
+            int before = Volatile.Read(ref _meshRevision);
+            TerrainMeshStyle style = MeshStyle;
+            if (before == Volatile.Read(ref _meshRevision)) return (style, before);
+        }
+    }
+
+    private void QueueCurrentMesh(ChunkKey key)
+    {
+        while (true)
+        {
+            (TerrainMeshStyle style, int revision) = CurrentMeshBuild();
+            _jobs.Push(ChunkJob.ForMesh(key, style, revision), MeshPriority(key));
+            if (revision == Volatile.Read(ref _meshRevision)) return;
+        }
     }
 
     /// <summary>
@@ -930,19 +1010,20 @@ public partial class ChunkManager : Node3D
 /// <summary>A finished mesh waiting for its trip through the main thread.</summary>
 public readonly record struct MeshResult(
     ChunkKey Key,
+    TerrainMeshStyle Style,
+    int Revision,
     MeshData? Opaque,
     MeshData? Fluid,
-    MeshData? Foliage);
+    MeshData? Foliage,
+    MeshData? Collision);
 
 /// <summary>
 /// One chunk's presence in the scene: the mesh node, the geometry it was built
 /// from, and its collision body once the player gets close enough to need one.
 ///
-/// Holding the vertices and indices after upload is what lets collision reuse the
-/// mesher's own triangles (PLAN.md phase 5) without a GPU readback. The normals
-/// and colors are <i>not</i> kept — the <see cref="ArrayMesh"/> owns those — which
-/// is most of the array bytes, so a loaded chunk carries about 50 KB here rather
-/// than 130 KB.
+/// The retained vertices and indices are always the greedy cube collision hull,
+/// independent of the selected visual mesher. Normals and colors are not kept;
+/// the <see cref="ArrayMesh"/> owns those.
 /// </summary>
 internal sealed class ChunkRender(
     Node3D node,
@@ -954,7 +1035,7 @@ internal sealed class ChunkRender(
 {
     public Node3D Node { get; } = node;
 
-    /// <summary>Mesher output in unit-cube coordinates; scale is applied per level.</summary>
+    /// <summary>Cube collision output in unit coordinates; scale is applied per level.</summary>
     public Vector3[] Vertices { get; } = vertices;
 
     public int[] Indices { get; } = indices;
@@ -1008,5 +1089,10 @@ public sealed class MeshResultQueue
             result = _queue.Dequeue();
             return true;
         }
+    }
+
+    public void Clear()
+    {
+        lock (_gate) _queue.Clear();
     }
 }

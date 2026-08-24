@@ -37,6 +37,18 @@ public partial class Main : Node3D
         _world = new ChunkManager { Name = "World" };
         AddChild(_world);
 
+        if (CommandLine.TryGetValue(CommandLine.MeshStyleFlag, out string requestedStyle))
+        {
+            if (TerrainMeshStyles.TryParse(requestedStyle, out TerrainMeshStyle style))
+            {
+                _world.SetMeshStyle(style);
+            }
+            else
+            {
+                GD.PushWarning($"Unknown mesh style '{requestedStyle}'; use cubes, heightfield, faceted, or organic.");
+            }
+        }
+
         // The sky owns the clock, and the clock owns the weather. Clouds and rain
         // are downstream of one wetness value — see Weather for why that is a
         // number rather than a state machine.
@@ -88,8 +100,8 @@ public partial class Main : Node3D
         Walkthrough.InstallIfRequested(this, _world, _player);
 
         GD.Print(_player is null
-            ? "  WASD + mouse to fly, Space/Ctrl up/down, Shift sprint, Esc releases mouse."
-            : "  WASD + mouse to walk, Space jumps, Shift sprints, F toggles the free-fly camera, F3 toggles diagnostics, Esc releases mouse.");
+            ? "  WASD + mouse to fly, Space/Ctrl up/down, Shift sprint, M cycles mesh style, Esc releases mouse."
+            : "  WASD + mouse to walk, Space jumps, Shift sprints, F toggles the free-fly camera, M cycles mesh style, F3 toggles diagnostics, Esc releases mouse.");
     }
 
     /// <summary>
@@ -109,8 +121,17 @@ public partial class Main : Node3D
 
     public override void _UnhandledInput(InputEvent @event)
     {
+        if (@event is not InputEventKey { Pressed: true, Echo: false } key) return;
+
+        if (key.PhysicalKeycode == Key.M || key.Keycode == Key.M)
+        {
+            _world.CycleMeshStyle();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (_player is null || _fly is null) return;
-        if (@event is not InputEventKey { Pressed: true, Echo: false, PhysicalKeycode: Key.F }) return;
+        if (key.PhysicalKeycode != Key.F && key.Keycode != Key.F) return;
 
         ToggleCamera();
     }
