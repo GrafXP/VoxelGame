@@ -129,7 +129,7 @@ public class ChunkTests
         }
 
         Assert.True(VoxelType.Cloud.IsOpaque());
-        Assert.False(VoxelType.Cloud.IsCollidable());
+        Assert.True(VoxelType.Cloud.IsCollidable());
         Assert.False(VoxelType.Cloud.IsFluid());
 
         Assert.False(VoxelType.Water.IsOpaque());

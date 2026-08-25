@@ -765,8 +765,8 @@ public static class VoxelConstants
     /// </summary>
     public const float CloudVoxelMeters = 8f;
 
-    /// <summary>Thickest a cloud gets, in cloud voxels — 24 m.</summary>
-    public const int CloudThicknessMaxVoxels = 3;
+    /// <summary>Thickest a cloud gets, in cloud voxels — 16 m.</summary>
+    public const int CloudThicknessMaxVoxels = 2;
 
     /// <summary>
     /// Tiles kept around the player in each direction, so the deck is a

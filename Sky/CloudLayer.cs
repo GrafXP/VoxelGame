@@ -31,14 +31,14 @@ namespace VoxelGame;
 ///
 /// Meshing runs <b>off the main thread</b>, split exactly where PLAN.md section 4
 /// splits the world pipeline, and for the same measured reason: the greedy sweep
-/// costs about 7 ms on a three-voxel cloud slab, the same as on a full terrain
+/// costs about 7 ms on a shallow cloud slab, the same as on a full terrain
 /// chunk, because it is 3 axes × 33 planes × 1024 cells whatever the content.
 /// Twenty-five of those on the main thread is 25 hitching frames every time the
 /// deck rebuilds. Generation and the snapshot stay on the main thread — together
 /// about 0.3 ms — and the snapshot is a private immutable copy the instant it is
 /// built, which is the whole reason it exists, so the worker shares nothing.
 /// </summary>
-public partial class CloudLayer : Node3D
+public partial class CloudLayer : AnimatableBody3D
 {
     /// <summary>
     /// Enough queued to keep a tile always ready. One dedicated worker at ~7 ms a
@@ -57,14 +57,20 @@ public partial class CloudLayer : Node3D
     /// the ten chunk workers — which are what the player's collision shapes are
     /// waiting on.
     /// </summary>
-    private readonly BlockingCollection<(int Generation, (int X, int Z) Key, PaddedSnapshot Snapshot)> _jobs = new();
+    private readonly BlockingCollection<(
+        int Generation,
+        (int X, int Z) Key,
+        PaddedSnapshot Snapshot,
+        TerrainMeshStyle Style)> _jobs = new();
 
     private Thread _worker = null!;
 
     /// <summary>Tile data, keyed by tile index. One ring wider than the meshes, so meshing has neighbors.</summary>
     private readonly Dictionary<(int X, int Z), Chunk> _data = [];
 
-    private readonly Dictionary<(int X, int Z), MeshInstance3D> _tiles = [];
+    private readonly Dictionary<
+        (int X, int Z),
+        (MeshInstance3D Mesh, CollisionShape3D Collider)> _tiles = [];
 
     /// <summary>Quads per built tile, so <see cref="Quads"/> stays live across evictions.</summary>
     private readonly Dictionary<(int X, int Z), int> _tileQuads = [];
@@ -73,9 +79,14 @@ public partial class CloudLayer : Node3D
     private readonly List<(int X, int Z)> _pending = [];
 
     /// <summary>Meshes finished on a worker and waiting for a main-thread upload.</summary>
-    private readonly ConcurrentQueue<(int Generation, (int X, int Z) Key, MeshData? Data)> _results = new();
+    private readonly ConcurrentQueue<(
+        int Generation,
+        (int X, int Z) Key,
+        MeshData? Visual,
+        MeshData? Collision)> _results = new();
 
     private StandardMaterial3D _material = null!;
+    private TerrainMeshStyle _meshStyle = TerrainMeshStyle.Cubes;
     private float _drift;
     private float _threshold = VoxelConstants.CloudThresholdClear;
     private int _centerX;
@@ -141,19 +152,23 @@ public partial class CloudLayer : Node3D
     public string Summary() =>
         $"{Tiles} tiles ({VoxelConstants.CloudVoxelMeters:F0} m voxels, "
         + $"{(2 * VoxelConstants.CloudTileRadius + 1) * VoxelConstants.CloudTileWorldSize:F0} m across), "
-        + $"{Quads} quads, {TotalTileBuilds} builds, "
+        + $"{_meshStyle.DisplayName()}, {Quads} quads, {TotalTileBuilds} builds, "
         + $"{(TotalTileBuilds > 0 ? TotalTileMs / TotalTileBuilds : 0):F2} ms mean / "
         + $"{WorstTileMs:F2} ms worst on the main thread";
 
-    public static CloudLayer Install(Node3D root)
+    public static CloudLayer Install(Node3D root, TerrainMeshStyle style)
     {
-        var layer = new CloudLayer { Name = "Clouds" };
+        var layer = new CloudLayer { Name = "Clouds", _meshStyle = style };
         root.AddChild(layer);
         return layer;
     }
 
     public override void _Ready()
     {
+        // Unlike a static body, an animatable body reports the deck's drift as
+        // platform velocity, so a player standing on a cloud travels with it.
+        SyncToPhysics = true;
+
         _material = new StandardMaterial3D
         {
             VertexColorUseAsAlbedo = true,
@@ -185,9 +200,25 @@ public partial class CloudLayer : Node3D
     /// <summary>The whole worker: take a snapshot, mesh it, hand the result back.</summary>
     private void RunWorker()
     {
-        foreach ((int Generation, (int X, int Z) Key, PaddedSnapshot Snapshot) job in _jobs.GetConsumingEnumerable())
+        foreach ((
+            int Generation,
+            (int X, int Z) Key,
+            PaddedSnapshot Snapshot,
+            TerrainMeshStyle Style) job in _jobs.GetConsumingEnumerable())
         {
-            _results.Enqueue((job.Generation, job.Key, GreedyMesher.Build(job.Snapshot)));
+            // Collision remains the stable cube hull in every visual style, just
+            // like terrain. Floating clouds cannot use the terrain-only open
+            // heightfield sheet, so both continuous styles use a closed smooth
+            // surface; faceted still splits that surface per triangle.
+            MeshData? collision = GreedyMesher.Build(job.Snapshot);
+            MeshData? visual = job.Style switch
+            {
+                TerrainMeshStyle.Heightfield => SurfaceNetsMesher.Build(job.Snapshot),
+                TerrainMeshStyle.Faceted => SurfaceNetsMesher.Build(job.Snapshot, faceted: true),
+                TerrainMeshStyle.Organic => SurfaceNetsMesher.Build(job.Snapshot),
+                _ => collision,
+            };
+            _results.Enqueue((job.Generation, job.Key, visual, collision));
         }
     }
 
@@ -205,6 +236,16 @@ public partial class CloudLayer : Node3D
         if (Mathf.IsEqualApprox(threshold, _threshold)) return;
 
         _threshold = threshold;
+        DropDeck();
+    }
+
+    /// <summary>Rebuilds the deck with the same visual style as the terrain.</summary>
+    public void SetMeshStyle(TerrainMeshStyle style)
+    {
+        if (!Enum.IsDefined(style)) style = TerrainMeshStyle.Cubes;
+        if (style == _meshStyle) return;
+
+        _meshStyle = style;
         DropDeck();
     }
 
@@ -251,7 +292,9 @@ public partial class CloudLayer : Node3D
 
         foreach ((int X, int Z) key in stale)
         {
-            _tiles[key].QueueFree();
+            (MeshInstance3D mesh, CollisionShape3D collider) = _tiles[key];
+            mesh.QueueFree();
+            collider.QueueFree();
             _tiles.Remove(key);
             if (_tileQuads.Remove(key, out int quads)) Quads -= quads;
         }
@@ -323,13 +366,17 @@ public partial class CloudLayer : Node3D
         RecordMainThreadCost(start);
 
         _inFlight++;
-        _jobs.Add((_generation, key, snapshot));
+        _jobs.Add((_generation, key, snapshot, _meshStyle));
     }
 
     /// <summary>Main thread: turns finished meshes into nodes.</summary>
     private void UploadFinished()
     {
-        while (_results.TryDequeue(out (int Generation, (int X, int Z) Key, MeshData? Data) result))
+        while (_results.TryDequeue(out (
+            int Generation,
+            (int X, int Z) Key,
+            MeshData? Visual,
+            MeshData? Collision) result))
         {
             _inFlight--;
             TotalTileBuilds++;
@@ -339,7 +386,7 @@ public partial class CloudLayer : Node3D
             if (result.Generation != _generation) continue;
 
             long start = Stopwatch.GetTimestamp();
-            Upload(result.Key, result.Data);
+            Upload(result.Key, result.Visual, result.Collision);
             RecordMainThreadCost(start);
         }
     }
@@ -351,18 +398,23 @@ public partial class CloudLayer : Node3D
         if (ms > WorstTileMs) WorstTileMs = ms;
     }
 
-    private void Upload((int X, int Z) key, MeshData? data)
+    private void Upload((int X, int Z) key, MeshData? visual, MeshData? collision)
     {
         // Clear sky. No node, exactly as a uniform-air chunk produces none.
-        if (data is null) return;
+        if (visual is null || collision is null) return;
 
-        Quads += data.QuadCount;
-        _tileQuads[key] = data.QuadCount;
+        Quads += visual.QuadCount;
+        _tileQuads[key] = visual.QuadCount;
+
+        Vector3 tilePosition = new(
+            key.X * VoxelConstants.CloudTileWorldSize,
+            0f,
+            key.Z * VoxelConstants.CloudTileWorldSize);
 
         var node = new MeshInstance3D
         {
             Name = $"Cloud{key.X}_{key.Z}",
-            Mesh = data.ToArrayMesh(),
+            Mesh = visual.ToArrayMesh(),
             MaterialOverride = _material,
 
             // No cloud shadows this phase (PLAN.md 5.1): casting one would mean
@@ -372,15 +424,31 @@ public partial class CloudLayer : Node3D
 
             // The mesher emits unit cubes, so the cloud voxel size lands here and
             // nowhere else. Exactly the contract PLAN.md 6.2 needs for LOD.
-            Position = new Vector3(
-                key.X * VoxelConstants.CloudTileWorldSize,
-                0f,
-                key.Z * VoxelConstants.CloudTileWorldSize),
+            Position = tilePosition,
             Scale = Vector3.One * VoxelConstants.CloudVoxelMeters,
         };
 
+        // Collision deliberately stays on the greedy cube hull while visuals can
+        // change style. Bake scale into the faces so physics never sees a scaled
+        // concave shape.
+        var faces = new Vector3[collision.Indices.Length];
+        for (int i = 0; i < collision.Indices.Length; i++)
+        {
+            faces[i] = collision.Vertices[collision.Indices[i]] * VoxelConstants.CloudVoxelMeters;
+        }
+
+        var shape = new ConcavePolygonShape3D();
+        shape.SetFaces(faces);
+        var collider = new CollisionShape3D
+        {
+            Name = $"CloudCollision{key.X}_{key.Z}",
+            Position = tilePosition,
+            Shape = shape,
+        };
+
         AddChild(node);
-        _tiles[key] = node;
+        AddChild(collider);
+        _tiles[key] = (node, collider);
     }
 
     private Chunk? LookupNeighbor(ChunkKey key)
@@ -426,7 +494,11 @@ public partial class CloudLayer : Node3D
     {
         _generation++;
 
-        foreach (MeshInstance3D node in _tiles.Values) node.QueueFree();
+        foreach ((MeshInstance3D mesh, CollisionShape3D collider) in _tiles.Values)
+        {
+            mesh.QueueFree();
+            collider.QueueFree();
+        }
         _tiles.Clear();
         _tileQuads.Clear();
         _data.Clear();

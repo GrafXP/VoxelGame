@@ -53,7 +53,7 @@ public partial class Main : Node3D
         // are downstream of one wetness value — see Weather for why that is a
         // number rather than a state machine.
         _day = DayCycle.Install(this);
-        _clouds = CloudLayer.Install(this);
+        _clouds = CloudLayer.Install(this, _world.MeshStyle);
         _rain = Rain.Install(this, _world, _clouds);
 
         if (CommandLine.TryGetFrozenPhase(out float phase) && !DayCycleShots.Requested(out _))
@@ -126,6 +126,7 @@ public partial class Main : Node3D
         if (key.PhysicalKeycode == Key.M || key.Keycode == Key.M)
         {
             _world.CycleMeshStyle();
+            _clouds?.SetMeshStyle(_world.MeshStyle);
             GetViewport().SetInputAsHandled();
             return;
         }

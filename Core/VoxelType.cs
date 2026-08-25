@@ -52,7 +52,7 @@ public static class VoxelTypeExtensions
         VoxelProperties.Opaque | VoxelProperties.Collidable,       // Dirt
         VoxelProperties.Opaque | VoxelProperties.Collidable,       // Grass
         VoxelProperties.Opaque | VoxelProperties.Collidable,       // Sand
-        VoxelProperties.Opaque,                                    // Cloud
+        VoxelProperties.Opaque | VoxelProperties.Collidable,       // Cloud
         VoxelProperties.Fluid,                                     // Water
         VoxelProperties.Opaque | VoxelProperties.Collidable,       // Snow
         VoxelProperties.Opaque | VoxelProperties.Collidable,       // Trunk
